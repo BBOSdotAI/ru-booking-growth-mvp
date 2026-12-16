@@ -15,23 +15,23 @@ export function Button({
   ...props
 }) {
   const variants = {
-    default: 'bg-zinc-900 text-zinc-50 shadow-xs hover:bg-zinc-900/90',
-    secondary: 'bg-zinc-100 text-zinc-900 shadow-2xs hover:bg-zinc-200/80',
-    outline: 'border border-zinc-200 bg-white text-zinc-900 shadow-2xs hover:bg-zinc-100 hover:text-zinc-900',
-    ghost: 'text-zinc-700 hover:bg-zinc-100 hover:text-zinc-900',
-    destructive: 'bg-red-600 text-white shadow-xs hover:bg-red-600/90'
+    default: 'bg-[#0A2540] text-white shadow-xs hover:bg-[#163859]',
+    secondary: 'bg-slate-100 text-[#0A2540] hover:bg-slate-200/80',
+    outline: 'border border-slate-200 bg-white text-[#0A2540] shadow-2xs hover:bg-slate-50',
+    ghost: 'text-slate-600 hover:bg-slate-100 hover:text-[#0A2540]',
+    destructive: 'bg-red-600 text-white shadow-xs hover:bg-red-700'
   };
   const sizes = {
     default: 'h-9 px-4 py-2 text-sm',
-    sm: 'h-8 rounded-md px-3 text-xs',
-    lg: 'h-10 rounded-md px-6 text-sm',
+    sm: 'h-8 rounded-lg px-3 text-xs',
+    lg: 'h-10 rounded-lg px-5 text-sm',
     icon: 'h-9 w-9'
   };
   return (
     <button
       type={type}
       className={cn(
-        'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-950 disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
+        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
         variants[variant],
         sizes[size],
         className
@@ -46,7 +46,10 @@ export function Button({
 export function Card({ className, children, ...props }) {
   return (
     <div
-      className={cn('rounded-xl border border-zinc-200 bg-white text-zinc-950 shadow-2xs', className)}
+      className={cn(
+        'elevated-card rounded-2xl bg-white text-[#0A2540]',
+        className
+      )}
       {...props}
     >
       {children}
@@ -56,7 +59,7 @@ export function Card({ className, children, ...props }) {
 
 export function CardHeader({ className, children, ...props }) {
   return (
-    <div className={cn('flex flex-col space-y-1.5 p-6', className)} {...props}>
+    <div className={cn('flex flex-col space-y-1.5 p-5 sm:p-6', className)} {...props}>
       {children}
     </div>
   );
@@ -64,7 +67,7 @@ export function CardHeader({ className, children, ...props }) {
 
 export function CardTitle({ className, children, ...props }) {
   return (
-    <h3 className={cn('font-semibold leading-none tracking-tight text-zinc-950', className)} {...props}>
+    <h3 className={cn('font-display font-semibold leading-snug tracking-tight text-[#0A2540]', className)} {...props}>
       {children}
     </h3>
   );
@@ -72,7 +75,7 @@ export function CardTitle({ className, children, ...props }) {
 
 export function CardDescription({ className, children, ...props }) {
   return (
-    <p className={cn('text-sm text-zinc-500 leading-relaxed', className)} {...props}>
+    <p className={cn('text-sm text-slate-500 leading-relaxed', className)} {...props}>
       {children}
     </p>
   );
@@ -80,7 +83,7 @@ export function CardDescription({ className, children, ...props }) {
 
 export function CardContent({ className, children, ...props }) {
   return (
-    <div className={cn('p-6 pt-0', className)} {...props}>
+    <div className={cn('p-5 sm:p-6 pt-0', className)} {...props}>
       {children}
     </div>
   );
@@ -88,7 +91,7 @@ export function CardContent({ className, children, ...props }) {
 
 export function CardFooter({ className, children, ...props }) {
   return (
-    <div className={cn('flex items-center p-6 pt-0', className)} {...props}>
+    <div className={cn('flex items-center p-5 sm:p-6 pt-0', className)} {...props}>
       {children}
     </div>
   );
@@ -96,19 +99,19 @@ export function CardFooter({ className, children, ...props }) {
 
 export function Badge({ className, variant = 'default', children, ...props }) {
   const variants = {
-    default: 'border-transparent bg-zinc-900 text-zinc-50',
-    secondary: 'border-transparent bg-zinc-100 text-zinc-900',
-    outline: 'border-zinc-200 text-zinc-700 bg-white',
-    success: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    warning: 'border-amber-200 bg-amber-50 text-amber-800',
-    danger: 'border-red-200 bg-red-50 text-red-700',
-    info: 'border-blue-200 bg-blue-50 text-blue-700',
-    violet: 'border-violet-200 bg-violet-50 text-violet-700'
+    default: 'border-transparent bg-[#0A2540] text-white',
+    secondary: 'border-slate-200/80 bg-slate-100 text-slate-700',
+    outline: 'border-slate-200 text-slate-600 bg-white',
+    success: 'border-emerald-200/90 bg-emerald-50 text-emerald-700',
+    warning: 'border-amber-200/90 bg-amber-50 text-amber-800',
+    danger: 'border-red-200/90 bg-red-50 text-red-700',
+    info: 'border-sky-200/90 bg-sky-50 text-sky-700',
+    violet: 'border-violet-200/90 bg-violet-50 text-violet-700'
   };
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-medium transition-colors',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
         variants[variant],
         className
       )}
@@ -123,7 +126,7 @@ export function Input({ className, ...props }) {
   return (
     <input
       className={cn(
-        'flex h-9 w-full rounded-md border border-zinc-200 bg-white px-3 py-1 text-sm text-zinc-950 shadow-2xs transition-colors placeholder:text-zinc-400 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-950 disabled:cursor-not-allowed disabled:opacity-50',
+        'flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1 text-sm text-[#0A2540] shadow-2xs transition-colors placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/35 focus-visible:border-sky-400 disabled:cursor-not-allowed disabled:opacity-50',
         className
       )}
       {...props}
@@ -135,7 +138,7 @@ export function Select({ className, children, ...props }) {
   return (
     <select
       className={cn(
-        'flex h-9 w-full rounded-md border border-zinc-200 bg-white px-3 py-1 text-sm text-zinc-950 shadow-2xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-950',
+        'flex h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-1 text-sm text-[#0A2540] shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/35 focus-visible:border-sky-400',
         className
       )}
       {...props}
@@ -149,7 +152,7 @@ export function Separator({ className, orientation = 'horizontal' }) {
   return (
     <div
       className={cn(
-        'shrink-0 bg-zinc-200',
+        'shrink-0 bg-slate-200/80',
         orientation === 'horizontal' ? 'h-[1px] w-full' : 'h-full w-[1px]',
         className
       )}
@@ -159,24 +162,24 @@ export function Separator({ className, orientation = 'horizontal' }) {
 
 export function Table({ className, children }) {
   return (
-    <div className="relative w-full overflow-auto">
+    <div className="relative w-full overflow-x-auto rounded-xl border border-slate-200/80">
       <table className={cn('w-full caption-bottom text-sm', className)}>{children}</table>
     </div>
   );
 }
 
 export function TableHeader({ className, children }) {
-  return <thead className={cn('[&_tr]:border-b border-zinc-200', className)}>{children}</thead>;
+  return <thead className={cn('bg-slate-50/90 [&_tr]:border-b border-slate-200/80', className)}>{children}</thead>;
 }
 
 export function TableBody({ className, children }) {
-  return <tbody className={cn('[&_tr:last-child]:border-0', className)}>{children}</tbody>;
+  return <tbody className={cn('bg-white divide-y divide-slate-100', className)}>{children}</tbody>;
 }
 
 export function TableRow({ className, children, ...props }) {
   return (
     <tr
-      className={cn('border-b border-zinc-100 transition-colors hover:bg-zinc-50/70', className)}
+      className={cn('transition-colors hover:bg-slate-50/80', className)}
       {...props}
     >
       {children}
@@ -188,7 +191,7 @@ export function TableHead({ className, children }) {
   return (
     <th
       className={cn(
-        'h-10 px-4 text-left align-middle text-xs font-medium text-zinc-500 [&:has([role=checkbox])]:pr-0',
+        'h-10 px-4 text-left align-middle text-[11px] font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap',
         className
       )}
     >
@@ -199,7 +202,7 @@ export function TableHead({ className, children }) {
 
 export function TableCell({ className, children, ...props }) {
   return (
-    <td className={cn('p-4 align-middle text-sm text-zinc-900', className)} {...props}>
+    <td className={cn('px-4 py-3.5 align-middle text-sm text-[#0A2540]', className)} {...props}>
       {children}
     </td>
   );

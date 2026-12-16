@@ -3,35 +3,79 @@
 @layer base {
   :root {
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-display: "Be Vietnam Pro", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Stagecraft System 2: Stripe Elevated x Attio Paper */
+    --adm-bg: #f6f8fa;
+    --adm-sidebar: #ffffff;
+    --adm-surface: #ffffff;
+    --adm-surface-elev: #ffffff;
+    --adm-surface-hover: #f1f5f9;
+    --adm-ink: #0a2540;
+    --adm-muted: #425466;
+    --adm-subtle: #697386;
+    --adm-border: rgba(10, 37, 64, 0.09);
+    --adm-border-strong: rgba(10, 37, 64, 0.18);
+    --adm-accent: #0284c7;
+    --adm-accent-ink: #ffffff;
+    --adm-accent-soft: rgba(2, 132, 199, 0.09);
   }
+
+  html,
   body {
+    background-color: var(--adm-bg);
+    color: var(--adm-ink);
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
   }
 }
 
-/* Custom clean range slider matching shadcn/ui default Zinc */
-input[type="range"].shadcn-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
+@layer components {
+  .elevated-card {
+    border: 1px solid rgba(10, 37, 64, 0.085);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
+      0 1px 2px rgba(10, 37, 64, 0.04),
+      0 8px 22px -14px rgba(10, 37, 64, 0.09);
+  }
+}
+
+/* Crisp thin scrollbars inside inbox panes & modals */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
   height: 6px;
-  background: #e4e4e7;
-  border-radius: 9999px;
-  outline: none;
 }
-input[type="range"].shadcn-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 9999px;
-  background: #ffffff;
-  border: 2px solid #18181b;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-  cursor: pointer;
-  transition: transform 0.1s ease;
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
-input[type="range"].shadcn-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.06);
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(10, 37, 64, 0.14);
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 37, 64, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -544,8 +544,13 @@ export async function extractCustomBrandFromInput({
   websiteUrl = ''
 }) {
   const cleanName = String(brandName || '').trim() || 'Thương Hiệu Khách Hàng Demo';
-  const archetype = ['ROOM_NIGHT', 'TIME_SLOT', 'VIEWING_APPOINTMENT'].includes(industryArchetype)
-    ? industryArchetype
+  const archetypeAliases = {
+    SERVICE_SLOT: 'TIME_SLOT',
+    VIEWING_APPT: 'VIEWING_APPOINTMENT'
+  };
+  const normalizedInputArchetype = archetypeAliases[industryArchetype] || industryArchetype;
+  const archetype = ['ROOM_NIGHT', 'TIME_SLOT', 'VIEWING_APPOINTMENT'].includes(normalizedInputArchetype)
+    ? normalizedInputArchetype
     : 'ROOM_NIGHT';
   const siteText = await fetchSafeWebsiteText(websiteUrl);
   const combinedSource = [rawTextOrMenu, siteText].filter(Boolean).join('\n\n').slice(0, 7000);
@@ -608,15 +613,25 @@ export async function extractCustomBrandFromInput({
   }
 
   const id = `c_${crypto.randomBytes(3).toString('hex')}`;
+  const archetypeLabelMap = {
+    ROOM_NIGHT: 'Lưu trú theo đêm',
+    TIME_SLOT: 'Lịch dịch vụ theo giờ',
+    VIEWING_APPOINTMENT: 'Lịch hẹn thực tế'
+  };
+  const resolvedTagline = extracted?.tagline || `${industryLabelMap[archetype]} tại ${address || 'TP.HCM'}`;
   return {
     id,
     isCustom: true,
     repId: normalizeRepId(repId),
     order: 99,
     industry: `Custom — ${industryLabelMap[archetype]}`,
+    industryLabel: industryLabelMap[archetype],
+    archetypeLabel: archetypeLabelMap[archetype],
+    coverImage: '',
     shortName: cleanName.slice(0, 30),
     name: cleanName,
-    tagline: extracted?.tagline || `${industryLabelMap[archetype]} tại ${address || 'TP.HCM'}`,
+    tagline: resolvedTagline,
+    description: resolvedTagline,
     location: extracted?.location || address || 'TP.HCM',
     address: address || extracted?.address || 'Trung tâm TP.HCM',
     hotline: hotline || '0909 886 868',

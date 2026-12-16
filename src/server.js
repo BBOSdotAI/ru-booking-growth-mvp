@@ -174,53 +174,74 @@ function renderPromoLandingPage(brand, queryParams, originUrl, repId = 'main') {
     )
     .join('');
 
+  const coverImgHtml = brand.coverImage
+    ? `<img class="brand-cover" src="${escapeHtml(`${originUrl}${brand.coverImage}`)}" alt="${escapeHtml(brand.name)}" />`
+    : `<div class="brand-monogram">${escapeHtml(brand.shortName.slice(0, 2).toUpperCase())}</div>`;
+
+  const utmSourceDisplayMap = {
+    promo_landing: 'Trang Giới thiệu',
+    sales_demo: 'QR Demo Sale',
+    qr_demo: 'Quét QR Trực tiếp',
+    facebook_ads: 'Facebook Ads',
+    tiktok_ads: 'TikTok Ads',
+    zalo_ads: 'Zalo Ads'
+  };
+  const utmSourceDisplay = utmSourceDisplayMap[utmSource] || utmSource;
+
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(brand.name)} — Đặt lịch trực tiếp & Theo dõi UTM</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <title>${escapeHtml(brand.name)} — Đặt lịch trực tiếp &amp; Theo dõi UTM</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", -apple-system, sans-serif; background: #FAFAFA; color: #09090B; padding: 32px 16px 56px; -webkit-font-smoothing: antialiased; }
-    .container { max-width: 980px; margin: 0 auto; }
+    body { font-family: "Inter", -apple-system, sans-serif; background: #F6F8FA; color: #0A2540; padding: 32px 16px 64px; -webkit-font-smoothing: antialiased; }
+    .container { max-width: 1020px; margin: 0 auto; }
     .tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 24px; }
-    .tab { text-decoration: none; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; border: 1px solid #E4E4E7; background: #FFFFFF; color: #3F3F46; }
-    .tab.active { background: #18181B; color: #FAFAFA; border-color: #18181B; }
-    .header { text-align: center; margin-bottom: 28px; }
-    .pill { display: inline-block; padding: 4px 10px; border-radius: 6px; border: 1px solid #E4E4E7; background: #FFFFFF; font-size: 12px; font-weight: 500; color: #52525B; margin-bottom: 10px; }
-    h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.025em; margin-bottom: 8px; }
-    .sub { color: #52525B; font-size: 14.5px; max-width: 680px; margin: 0 auto 8px; line-height: 1.5; }
-    .policy { color: #71717A; font-size: 12.5px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 24px; }
-    .card { background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
+    .tab { text-decoration: none; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid rgba(10,37,64,0.1); background: #FFFFFF; color: #425466; box-shadow: 0 1px 2px rgba(10,37,64,0.04); transition: all 0.15s ease; }
+    .tab.active { background: #0A2540; color: #FFFFFF; border-color: #0A2540; }
+    .hero-card { background: #FFFFFF; border: 1px solid rgba(10,37,64,0.09); border-radius: 16px; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; box-shadow: 0 2px 6px rgba(10,37,64,0.04), 0 12px 24px -10px rgba(10,37,64,0.07); }
+    .brand-cover { width: 92px; height: 92px; border-radius: 14px; object-fit: cover; border: 1px solid rgba(10,37,64,0.08); shrink: 0; }
+    .brand-monogram { width: 92px; height: 92px; border-radius: 14px; background: #0A2540; color: #FFFFFF; font-family: "Be Vietnam Pro", sans-serif; font-weight: 700; font-size: 28px; display: flex; align-items: center; justify-content: center; }
+    .hero-meta { flex: 1; min-width: 240px; }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(2,132,199,0.2); background: rgba(2,132,199,0.08); font-size: 12px; font-weight: 600; color: #0369A1; margin-bottom: 10px; }
+    h1 { font-family: "Be Vietnam Pro", "Inter", sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; line-height: 1.2; }
+    .sub { color: #425466; font-size: 14px; line-height: 1.5; margin-bottom: 6px; }
+    .policy { color: #697386; font-size: 12.5px; line-height: 1.45; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-top: 22px; }
+    .card { background: #FFFFFF; border: 1px solid rgba(10,37,64,0.09); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; box-shadow: 0 2px 5px -1px rgba(10,37,64,0.04); }
     .sku-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-    .badge { background: #F4F4F5; color: #18181B; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px; font-family: ui-monospace, monospace; }
-    .stock { font-size: 12px; color: #71717A; }
-    h3 { font-size: 17px; font-weight: 600; margin-bottom: 6px; }
-    .price { font-size: 20px; font-weight: 700; color: #09090B; margin-bottom: 8px; }
-    .price span { font-size: 13px; font-weight: 400; color: #71717A; }
-    .desc { font-size: 13.5px; color: #52525B; line-height: 1.5; }
+    .badge { background: #F1F5F9; color: #0A2540; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px; font-family: ui-monospace, monospace; }
+    .stock { font-size: 12px; color: #0F766E; font-weight: 500; }
+    h3 { font-family: "Be Vietnam Pro", sans-serif; font-size: 17px; font-weight: 600; margin-bottom: 6px; }
+    .price { font-size: 20px; font-weight: 700; color: #0A2540; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+    .price span { font-size: 13px; font-weight: 400; color: #697386; }
+    .desc { font-size: 13.5px; color: #425466; line-height: 1.5; }
     .btn-group { display: flex; flex-direction: column; gap: 8px; }
-    .btn { display: flex; align-items: center; justify-content: center; text-decoration: none; height: 38px; border-radius: 8px; font-size: 13.5px; font-weight: 500; }
-    .btn.primary { background: #18181B; color: #FAFAFA; }
-    .btn.outline { background: #FFFFFF; color: #18181B; border: 1px solid #E4E4E7; }
-    .foot { text-align: center; margin-top: 28px; font-size: 12.5px; color: #71717A; }
+    .btn { display: flex; align-items: center; justify-content: center; text-decoration: none; height: 40px; border-radius: 9px; font-size: 13.5px; font-weight: 600; }
+    .btn.primary { background: #0A2540; color: #FFFFFF; }
+    .btn.outline { background: #FFFFFF; color: #0A2540; border: 1px solid rgba(10,37,64,0.16); }
+    .foot { text-align: center; margin-top: 28px; font-size: 12.5px; color: #697386; }
   </style>
 </head>
 <body>
   <div class="container">
     <div class="tabs">${brandTabs}</div>
-    <div class="header">
-      <div class="pill">${escapeHtml(brand.industry)} • Nguồn UTM: ${escapeHtml(utmSource)}</div>
-      <h1>${escapeHtml(brand.name)}</h1>
-      <p class="sub">${escapeHtml(brand.tagline)} — ${escapeHtml(brand.address || brand.location)}</p>
-      <p class="policy">${escapeHtml(brand.policies)}</p>
+    <div class="hero-card">
+      ${coverImgHtml}
+      <div class="hero-meta">
+        <div class="pill">${escapeHtml(brand.industryLabel || brand.industry)} · Nguồn: ${escapeHtml(utmSourceDisplay)}</div>
+        <h1>${escapeHtml(brand.name)}</h1>
+        <p class="sub">${escapeHtml(brand.tagline)} — ${escapeHtml(brand.address || brand.location)}</p>
+        <p class="policy">${escapeHtml(brand.policies)}</p>
+      </div>
     </div>
     <div class="grid">${cardsHtml}</div>
     <div class="foot">
-      Hotline: ${escapeHtml(brand.hotline || '1900 8868')} • Mọi lượt bấm đều gắn <code>click_id</code> qua cổng <code>/go</code> để đối soát đến đơn chốt cuối cùng.
+      Hotline: ${escapeHtml(brand.hotline || '1900 8868')} · Liên kết đặt chỗ có theo dõi UTM tự động
     </div>
   </div>
 </body>
@@ -249,47 +270,60 @@ async function renderVoucherPage(booking, originUrl) {
     ? `https://t.me/${botInfo.botUsername}?start=brand_${booking.brand_id}__${booking.rep_id || 'main'}`
     : `${originUrl}/promo?brand=${booking.brand_id}`;
 
+  const voucherThumb = brand.coverImage
+    ? `<img class="brand-thumb" src="${escapeHtml(`${originUrl}${brand.coverImage}`)}" alt="${escapeHtml(brand.name)}" />`
+    : `<div class="brand-thumb-fallback">${escapeHtml(brand.shortName.slice(0, 2).toUpperCase())}</div>`;
+
   return `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Thẻ xác nhận #${escapeHtml(booking.ref_code)} — ${escapeHtml(brand.shortName)}</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A2540'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", -apple-system, sans-serif; background: #FAFAFA; color: #09090B; padding: 32px 16px; display: flex; justify-content: center; }
-    .card { background: #FFFFFF; max-width: 440px; width: 100%; border-radius: 12px; border: 1px solid #E4E4E7; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
-    .head { padding: 22px 24px 16px; border-bottom: 1px solid #F4F4F5; text-align: center; }
-    .badge { display: inline-block; background: #F4F4F5; color: #18181B; padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; margin-bottom: 8px; }
-    .head h1 { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
-    .head p { font-size: 13px; color: #71717A; }
-    .qr-wrap { padding: 20px; text-align: center; background: #FAFAFA; border-bottom: 1px dashed #E4E4E7; }
-    .qr-frame { display: inline-block; padding: 10px; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; }
-    .qr-frame img { width: 190px; height: 190px; display: block; }
-    .ref { font-family: ui-monospace, monospace; font-size: 18px; font-weight: 700; margin-top: 10px; }
-    .status { display: inline-block; margin-top: 8px; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 6px; border: 1px solid #E4E4E7; }
+    body { font-family: "Inter", -apple-system, sans-serif; background: #F1F5F9; color: #0A2540; padding: 28px 16px 48px; display: flex; justify-content: center; -webkit-font-smoothing: antialiased; }
+    .card { background: #FFFFFF; max-width: 440px; width: 100%; border-radius: 18px; border: 1px solid rgba(10,37,64,0.08); overflow: hidden; box-shadow: 0 4px 12px rgba(10,37,64,0.06), 0 20px 36px -16px rgba(10,37,64,0.12); }
+    .head { padding: 22px 24px 18px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #F1F5F9; }
+    .brand-thumb { width: 54px; height: 54px; border-radius: 12px; object-fit: cover; border: 1px solid rgba(10,37,64,0.08); shrink: 0; }
+    .brand-thumb-fallback { width: 54px; height: 54px; border-radius: 12px; background: #0A2540; color: #FFFFFF; font-family: "Be Vietnam Pro", sans-serif; font-weight: 700; font-size: 18px; display: flex; align-items: center; justify-content: center; }
+    .badge { display: inline-block; background: #F1F5F9; color: #475569; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; margin-bottom: 4px; }
+    .head h1 { font-family: "Be Vietnam Pro", sans-serif; font-size: 17px; font-weight: 700; margin-bottom: 2px; line-height: 1.25; }
+    .head p { font-size: 12px; color: #64748B; line-height: 1.4; }
+    .qr-wrap { position: relative; padding: 22px 24px; text-align: center; background: #F8FAFC; border-bottom: 2px dashed #CBD5E1; }
+    .qr-wrap::before, .qr-wrap::after { content: ""; position: absolute; bottom: -9px; width: 16px; height: 16px; border-radius: 50%; background: #F1F5F9; border: 1px solid rgba(10,37,64,0.08); }
+    .qr-wrap::before { left: -9px; }
+    .qr-wrap::after { right: -9px; }
+    .qr-frame { display: inline-block; padding: 10px; background: #FFFFFF; border: 1px solid rgba(10,37,64,0.08); border-radius: 12px; box-shadow: 0 2px 6px rgba(10,37,64,0.05); }
+    .qr-frame img { width: 176px; height: 176px; display: block; }
+    .ref { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 17px; font-weight: 700; margin-top: 10px; letter-spacing: -0.02em; }
+    .status { display: inline-block; margin-top: 8px; font-size: 11.5px; font-weight: 600; padding: 4px 12px; border-radius: 999px; border: 1px solid #E2E8F0; }
     .status.done, .status.ok { background: #ECFDF5; border-color: #A7F3D0; color: #065F46; }
     .status.warn { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
     .status.bad { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
-    .vietqr { margin: 16px 24px 0; padding: 14px; border-radius: 10px; border: 1px solid #BFDBFE; background: #EFF6FF; text-align: center; font-size: 12.5px; }
-    .vietqr img { width: 200px; max-width: 100%; border-radius: 8px; margin: 10px auto; display: block; background: #FFF; padding: 4px; border: 1px solid #DBEAFE; }
-    .vietqr-paid { margin: 16px 24px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #A7F3D0; background: #ECFDF5; color: #065F46; font-size: 12.5px; font-weight: 600; text-align: center; }
-    .details { padding: 18px 24px; font-size: 13.5px; }
-    .row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid #F4F4F5; gap: 12px; }
+    .vietqr { margin: 16px 24px 0; padding: 14px; border-radius: 12px; border: 1px solid #BAE6FD; background: #F0F9FF; text-align: center; font-size: 12.5px; color: #0C4A6E; }
+    .vietqr img { width: 196px; max-width: 100%; border-radius: 10px; margin: 10px auto; display: block; background: #FFF; padding: 6px; border: 1px solid #BAE6FD; }
+    .vietqr-paid { margin: 16px 24px 0; padding: 10px 14px; border-radius: 10px; border: 1px solid #A7F3D0; background: #ECFDF5; color: #065F46; font-size: 12.5px; font-weight: 600; text-align: center; }
+    .details { padding: 18px 24px; font-size: 13px; }
+    .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #F1F5F9; gap: 12px; }
     .row:last-child { border-bottom: none; }
-    .row span:first-child { color: #71717A; }
-    .row span:last-child { font-weight: 500; text-align: right; }
+    .row span:first-child { color: #64748B; }
+    .row span:last-child { font-weight: 600; text-align: right; color: #0F172A; }
     .actions { padding: 0 24px 22px; }
-    .btn { display: block; width: 100%; text-align: center; text-decoration: none; height: 40px; line-height: 40px; border-radius: 8px; font-size: 13.5px; font-weight: 500; background: #18181B; color: #FAFAFA; }
+    .btn { display: block; width: 100%; text-align: center; text-decoration: none; height: 42px; line-height: 42px; border-radius: 10px; font-size: 13.5px; font-weight: 600; background: #0A2540; color: #FFFFFF; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="head">
-      <div class="badge">${escapeHtml(brand.industry)}</div>
-      <h1>${escapeHtml(brand.name)}</h1>
-      <p>${escapeHtml(brand.address || brand.location)} • ☎️ ${escapeHtml(brand.hotline || '1900 8868')}</p>
+      ${voucherThumb}
+      <div>
+        <div class="badge">${escapeHtml(brand.industryLabel || brand.industry)}</div>
+        <h1>${escapeHtml(brand.name)}</h1>
+        <p>${escapeHtml(brand.address || brand.location)} · ${escapeHtml(brand.hotline || '1900 8868')}</p>
+      </div>
     </div>
     <div class="qr-wrap">
       <div class="qr-frame"><img src="${qrDataUrl}" alt="QR Code" /></div>
@@ -338,7 +372,8 @@ function renderTrackPage(booking, originUrl, { authorized = false, token = '', p
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Xác thực Lễ tân #${escapeHtml(booking.ref_code)}</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A2540'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: "Inter", sans-serif; background: #FAFAFA; color: #09090B; padding: 48px 16px; display: flex; justify-content: center; }
@@ -366,6 +401,7 @@ function renderTrackPage(booking, originUrl, { authorized = false, token = '', p
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Xử lý đơn #${escapeHtml(booking.ref_code)} — Lễ tân / Sales</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A2540'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -581,6 +617,12 @@ const server = http.createServer(async (req, res) => {
         botUsername: botInfo.botUsername,
         brandsCount: getAllBrands('main').length
       });
+    }
+
+    if (req.method === 'GET' && pathname === '/favicon.ico') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0A2540"/><text x="16" y="21.5" font-family="sans-serif" font-size="15" font-weight="700" text-anchor="middle" fill="#FFFFFF">B</text></svg>');
+      return;
     }
 
     // Realtime SSE Stream

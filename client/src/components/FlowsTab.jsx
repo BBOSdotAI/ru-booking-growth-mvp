@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, ExternalLink, FastForward, Megaphone, Play, Radio, Send, Sparkles } from 'lucide-react';
+import {
+  Copy,
+  ExternalLink,
+  FastForward,
+  Link2,
+  Megaphone,
+  MessageSquare,
+  Play,
+  Radio,
+  Send,
+  Sparkles,
+  Users
+} from 'lucide-react';
 import {
   Badge,
   Button,
@@ -11,33 +23,46 @@ import {
   Input,
   Select
 } from './ui/shadcn.jsx';
-import { apiUrl, formatVnd, PLATFORM_META, renderRichText } from '../lib/format.js';
+import {
+  apiUrl,
+  formatPriceSmart,
+  formatUtmSource,
+  formatVnd,
+  LEAD_STAGE_META,
+  PLATFORM_META,
+  renderRichText
+} from '../lib/format.js';
 
 const RADAR_PRESETS = {
   still_saigon: {
     groupName: 'Hội Review Khách Sạn Quận 1',
     authorName: 'Minh Khôi',
-    messageText: 'Cuối tuần này 2 vợ chồng mình vào Quận 1 chơi 2 đêm, tìm boutique hotel tầm 1tr7/đêm có ăn sáng và hồ bơi, mọi người gợi ý giúp!'
+    messageText:
+      'Cuối tuần này 2 vợ chồng mình vào Quận 1 chơi 2 đêm, tìm boutique hotel tầm 1tr7/đêm có ăn sáng và hồ bơi, mọi người gợi ý giúp!'
   },
   palm_retreat: {
     groupName: 'Review Phú Quốc Tự Túc',
     authorName: 'Thuỳ Dương',
-    messageText: 'Nhóm gia đình 4 người cuối tuần này bay Phú Quốc, tìm villa hồ bơi riêng tầm 5-6tr/đêm sát biển.'
+    messageText:
+      'Nhóm gia đình 4 người cuối tuần này bay Phú Quốc, tìm villa hồ bơi riêng tầm 5-6tr/đêm sát biển.'
   },
   serein_spa: {
     groupName: 'Chị Em Văn Phòng Q1 - Q3',
     authorName: 'Bảo Ngọc',
-    messageText: 'Chiều nay tan làm 18h muốn tìm spa khu Q3 massage tinh dầu 90 phút tầm 800k, đặt lịch nhanh không cần chờ.'
+    messageText:
+      'Chiều nay tan làm 18h muốn tìm spa khu Q3 massage tinh dầu 90 phút tầm 800k, đặt lịch nhanh không cần chờ.'
   },
   nova_realty: {
     groupName: 'Cộng Đồng Mua Nhà TP.HCM',
     authorName: 'Anh Quốc Việt',
-    messageText: 'Gia đình trẻ tìm căn hộ 2PN Quận 7 tầm 5 tỷ đổ lại có sổ hồng sẵn để xem nhà cuối tuần này.'
+    messageText:
+      'Gia đình trẻ tìm căn hộ 2PN Quận 7 tầm 5 tỷ đổ lại có sổ hồng sẵn để xem nhà cuối tuần này.'
   },
   urban_leasing: {
     groupName: 'Startup & SME Thuê Văn Phòng HCM',
     authorName: 'Thanh Sơn',
-    messageText: 'Team 15 người đang cần thuê văn phòng riêng tầm 80m2 ngân sách 32 triệu/tháng, cần xuất VAT.'
+    messageText:
+      'Team 15 người đang cần thuê văn phòng riêng tầm 80m2 ngân sách 32 triệu/tháng, cần xuất VAT.'
   }
 };
 
@@ -49,10 +74,12 @@ export default function FlowsTab({
   leads,
   nurtureLogs,
   initialPromoSku,
+  initialStage = 'inbound',
   onReload,
   onSimulateClickId,
   onOpenLeadThread
 }) {
+  const [stageTab, setStageTab] = useState(initialStage || 'inbound');
   const [promoSku, setPromoSku] = useState(initialPromoSku || activeBrand.skus[0]?.code || '');
   const [utmSource, setUtmSource] = useState('facebook_ads');
   const [utmCampaign, setUtmCampaign] = useState(`${activeBrand.id}_promo`);
@@ -64,7 +91,9 @@ export default function FlowsTab({
   const [radarText, setRadarText] = useState(preset.messageText);
   const [analyzingRadar, setAnalyzingRadar] = useState(false);
 
-  const hesitatingLeads = leads.filter((l) => l.stage === 'HESITATING' || (l.stage === 'NEW' && l.opted_out === 0));
+  const hesitatingLeads = leads.filter(
+    (l) => l.stage === 'HESITATING' || (l.stage === 'NEW' && l.opted_out === 0)
+  );
   const [selectedLeadIds, setSelectedLeadIds] = useState([]);
   const [campaignSku, setCampaignSku] = useState(
     activeBrand.skus[activeBrand.skus.length - 1]?.code || activeBrand.skus[0]?.code || ''
@@ -72,6 +101,10 @@ export default function FlowsTab({
   const [nurtureBusy, setNurtureBusy] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [feedbackMsg, setFeedbackMsg] = useState('');
+
+  useEffect(() => {
+    if (initialStage) setStageTab(initialStage);
+  }, [initialStage]);
 
   useEffect(() => {
     setPromoSku(initialPromoSku || activeBrand.skus[0]?.code || '');
@@ -84,7 +117,10 @@ export default function FlowsTab({
   }, [activeBrand.id, initialPromoSku]);
 
   useEffect(() => {
-    setSelectedLeadIds(hesitatingLeads.filter((l) => l.chat_mode === 'BOT_AUTO' && !l.opted_out).map((l) => l.lead_id));
+    setSelectedLeadIds(
+      hesitatingLeads.filter((l) => l.chat_mode === 'BOT_AUTO' && !l.opted_out).map((l) => l.lead_id)
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBrand.id, leads.length]);
 
   function copyText(id, val) {
@@ -111,7 +147,7 @@ export default function FlowsTab({
       });
       const data = await res.json();
       if (data.ok) {
-        setFeedbackMsg(`Đã tạo bài quảng bá AI cho ${promoSku} kèm link UTM tracking.`);
+        setFeedbackMsg(`Đã tạo bài quảng bá AI cho ${promoSku} kèm đường dẫn UTM đối soát.`);
         await onReload();
       }
     } finally {
@@ -138,7 +174,7 @@ export default function FlowsTab({
       });
       const data = await res.json();
       if (data.ok) {
-        setFeedbackMsg(`Radar đã phân tích nhu cầu & khớp ${data.matchedSku?.code} kèm deep-link UTM.`);
+        setFeedbackMsg(`Radar đã khớp nhu cầu với ${data.matchedSku?.code} kèm link mời UTM.`);
         await onReload();
       }
     } finally {
@@ -157,7 +193,7 @@ export default function FlowsTab({
       });
       const data = await res.json();
       if (data.ok) {
-        setFeedbackMsg(`Đã bắn tin chăm sóc mốc ${stepKey} cho khách ${data.lead?.full_name || leadId}.`);
+        setFeedbackMsg(`Đã gửi tin nhắn nhắc mốc ${stepKey} cho khách ${data.lead?.full_name || leadId}.`);
         await onReload();
       } else {
         setFeedbackMsg(data.error || 'Không gửi được tin chăm sóc');
@@ -183,177 +219,293 @@ export default function FlowsTab({
         })
       });
       const data = await res.json();
-      setFeedbackMsg(`Đã gửi chiến dịch giới thiệu gói ${campaignSku} tới ${data.sentCount || 0} khách đang phân vân.`);
+      setFeedbackMsg(
+        `Đã gửi ưu đãi gói ${campaignSku} tới ${data.sentCount || 0} khách đang cân nhắc.`
+      );
       await onReload();
     } finally {
       setNurtureBusy('');
     }
   }
 
+  const stageCards = [
+    {
+      id: 'inbound',
+      step: 'Luồng 1',
+      title: 'Khách chủ động tìm tới',
+      desc: 'AI viết bài quảng bá từng SKU (khoá giá) kèm link UTM về đúng sản phẩm.',
+      countLabel: `${promoPosts.length} bài viết`,
+      icon: Sparkles,
+      accent: 'text-sky-600'
+    },
+    {
+      id: 'radar',
+      step: 'Luồng 2',
+      title: 'Radar săn khách có nhu cầu',
+      desc: 'Đọc câu hỏi trong group cộng đồng, khớp gói phù hợp & tạo câu mời kèm UTM.',
+      countLabel: `${radarOpportunities.length} cơ hội`,
+      icon: Radio,
+      accent: 'text-amber-600'
+    },
+    {
+      id: 'nurture',
+      step: 'Luồng 3',
+      title: 'Chăm lại khách đang phân vân',
+      desc: 'Tự động nhắc mốc +30p / +24h / +72h & gửi ưu đãi (dừng khi có người 1-1).',
+      countLabel: `${hesitatingLeads.length} khách`,
+      icon: Megaphone,
+      accent: 'text-emerald-600'
+    }
+  ];
+
   return (
     <div className="space-y-6">
+      {/* Editorial Section Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl lg:text-[38px] font-bold tracking-tight text-[#0A2540] leading-[1.15] py-0.5">
+            Phễu Thu Hút &amp; Chăm Khách 3 Luồng
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Trình diễn trọn vòng đời khách hàng cho <strong>{activeBrand.name}</strong> — mọi đường dẫn đều gắn mã theo dõi UTM tới khi chốt đơn.
+          </p>
+        </div>
+      </div>
+
       {feedbackMsg && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800 flex items-center justify-between">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 flex items-center justify-between gap-2">
           <span>{feedbackMsg}</span>
-          <button className="text-xs underline" onClick={() => setFeedbackMsg('')}>Đóng</button>
+          <button type="button" className="underline cursor-pointer" onClick={() => setFeedbackMsg('')}>
+            Đóng
+          </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* LUỒNG 1: KHÁCH CHỦ ĐỘNG TÌM TỚI */}
-        <Card>
-          <CardHeader className="pb-4">
-            <div className="flex items-center justify-between">
-              <Badge variant="default">Luồng 1 — Inbound</Badge>
-              <span className="text-xs text-zinc-500">AI tạo bài theo Catalog khoá giá</span>
-            </div>
-            <CardTitle className="text-base mt-2 flex items-center gap-2">
-              <Sparkles className="w-4 h-4" />
-              Khách chủ động tìm tới (AI Quảng bá SKU + UTM)
-            </CardTitle>
-            <CardDescription>
-              AI tạo bài đăng cho từng SKU (khoá cứng đúng giá niêm yết) kèm link UTM <code>/go</code>. Khách bấm vào nhảy thẳng tới SKU đó trong Bot.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <form onSubmit={handleGeneratePromo} className="rounded-lg border border-zinc-200 bg-zinc-50 p-3.5 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      {/* 3-Stage Interactive Funnel Selector */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        {stageCards.map((card) => {
+          const Icon = card.icon;
+          const active = stageTab === card.id;
+          return (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => setStageTab(card.id)}
+              className={`text-left rounded-2xl border p-4 transition-all cursor-pointer ${
+                active
+                  ? 'border-[#0A2540] bg-white shadow-[0_4px_16px_-6px_rgba(10,37,64,0.14)] ring-1 ring-[#0A2540]/10'
+                  : 'border-slate-200/80 bg-white/80 hover:bg-white hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2">
+                  <div
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      active ? 'bg-[#0A2540] text-white' : 'bg-slate-100 ' + card.accent
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    {card.step}
+                  </span>
+                </div>
+                <Badge variant={active ? 'default' : 'secondary'}>{card.countLabel}</Badge>
+              </div>
+              <div className="font-display font-semibold text-sm text-[#0A2540]">{card.title}</div>
+              <div className="text-xs text-slate-500 mt-1 leading-relaxed">{card.desc}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* STAGE 1: INBOUND AI PROMO + UTM */}
+      {stageTab === 'inbound' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <Card className="lg:col-span-5">
+            <CardHeader className="pb-4">
+              <CardTitle className="text-base">Soạn bài quảng bá AI kèm UTM</CardTitle>
+              <CardDescription>
+                AI bám sát giá niêm yết trong Danh mục (không tự bịa giá) và gắn tự động liên kết <code>/go</code> theo chiến dịch.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleGeneratePromo} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1">Chọn SKU</label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Dịch vụ / SKU muốn đẩy</label>
                   <Select value={promoSku} onChange={(e) => setPromoSku(e.target.value)}>
                     {activeBrand.skus.map((s) => (
                       <option key={s.code} value={s.code}>
-                        {s.code} — {s.name}
+                        {s.code} — {s.name} ({formatPriceSmart(s.price)})
                       </option>
                     ))}
                   </Select>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1">Nguồn UTM</label>
-                  <Select value={utmSource} onChange={(e) => setUtmSource(e.target.value)}>
-                    <option value="facebook_ads">facebook_ads</option>
-                    <option value="tiktok_ads">tiktok_ads</option>
-                    <option value="instagram_ads">instagram_ads</option>
-                    <option value="telegram_channel">telegram_channel</option>
-                    <option value="zalo_ads">zalo_ads</option>
-                  </Select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">Kênh phân phối (utm_source)</label>
+                    <Select value={utmSource} onChange={(e) => setUtmSource(e.target.value)}>
+                      <option value="facebook_ads">Facebook Ads</option>
+                      <option value="tiktok_ads">TikTok Ads</option>
+                      <option value="instagram_ads">Instagram Ads</option>
+                      <option value="telegram_channel">Telegram Channel</option>
+                      <option value="zalo_ads">Zalo Ads</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">Tên chiến dịch (utm_campaign)</label>
+                    <Input value={utmCampaign} onChange={(e) => setUtmCampaign(e.target.value)} />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1">Campaign</label>
-                  <Input value={utmCampaign} onChange={(e) => setUtmCampaign(e.target.value)} />
-                </div>
-              </div>
-              <Button type="submit" className="w-full" disabled={generatingPromo}>
-                <Sparkles className="w-4 h-4" />
-                {generatingPromo ? 'Đang tạo bài AI...' : 'Tạo bài quảng bá AI + Gắn Link UTM'}
-              </Button>
-            </form>
+                <Button type="submit" className="w-full" disabled={generatingPromo}>
+                  <Sparkles className="w-4 h-4" />
+                  {generatingPromo ? 'Đang tạo nội dung AI...' : 'Tạo bài viết AI & Cấp link UTM'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
 
-            <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-              {promoPosts.map((post) => (
-                <div key={post.id} className="rounded-lg border border-zinc-200 bg-white p-3.5 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="secondary" className="font-mono">{post.sku_code}</Badge>
-                      <Badge variant="outline">{post.utm_source}</Badge>
+          <div className="lg:col-span-7 space-y-3.5">
+            {promoPosts.length === 0 ? (
+              <Card>
+                <CardContent className="p-8 text-center text-sm text-slate-500">
+                  Chưa có bài quảng bá nào cho thương hiệu này. Hãy bấm <strong>Tạo bài viết AI &amp; Cấp link UTM</strong> ở khung bên trái.
+                </CardContent>
+              </Card>
+            ) : (
+              promoPosts.map((post) => (
+                <Card key={post.id}>
+                  <CardContent className="p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="default" className="font-mono">
+                          {post.sku_code}
+                        </Badge>
+                        <Badge variant="info">{formatUtmSource(post.utm_source)}</Badge>
+                        <span className="text-xs text-slate-400">· {post.utm_campaign}</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400">
+                        <Link2 className="w-3 h-3" /> {post.click_id}
+                      </span>
                     </div>
-                    <span className="text-[11px] font-mono text-zinc-400">{post.click_id}</span>
-                  </div>
-                  <div className="font-semibold text-sm text-zinc-950">{post.headline}</div>
-                  <div className="text-xs text-zinc-600 leading-relaxed whitespace-pre-line">{post.body_text}</div>
-                  <div className="rounded bg-zinc-50 border border-zinc-200 px-2.5 py-1.5 text-[11px] font-mono text-zinc-600 break-all">
-                    {post.utm_url}
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <Button
-                      size="sm"
-                      onClick={() => onSimulateClickId({ clickId: post.click_id, skuCode: post.sku_code, label: `Khách từ bài ${post.sku_code}` })}
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      Test khách bấm link này
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => copyText(`p_${post.id}`, `${post.headline}\n\n${post.body_text}\n${post.utm_url}`)}>
-                      <Copy className="w-3.5 h-3.5" />
-                      {copiedId === `p_${post.id}` ? 'Đã copy!' : 'Copy bài + UTM'}
-                    </Button>
-                    <a
-                      href={post.utm_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-zinc-600 hover:text-zinc-950 px-2"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> Mở link /go
-                    </a>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
 
-        {/* LUỒNG 2: KHÁCH ĐANG CÓ NHU CẦU -> MÌNH TÌM KHÁCH */}
-        <Card>
-          <CardHeader className="pb-4">
-            <div className="flex items-center justify-between">
-              <Badge variant="info">Luồng 2 — Outbound Discovery</Badge>
-              <span className="text-xs text-zinc-500">Review Queue an toàn (Không Auto-DM)</span>
-            </div>
-            <CardTitle className="text-base mt-2 flex items-center gap-2">
-              <Radio className="w-4 h-4" />
-              Khách có nhu cầu → Tìm & mời vào Bot (Radar Cơ hội)
-            </CardTitle>
-            <CardDescription>
-              Quét câu hỏi từ group cộng đồng, trích ngân sách/số khách & gắn link UTM riêng. Khi khách mở Bot, Bot nhận diện sẵn ngữ cảnh vừa hỏi.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <form onSubmit={handleAnalyzeRadar} className="rounded-lg border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1">Tên Group / Nguồn</label>
-                  <Input value={radarGroup} onChange={(e) => setRadarGroup(e.target.value)} />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1">Khách hỏi</label>
-                  <Input value={radarAuthor} onChange={(e) => setRadarAuthor(e.target.value)} />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Tin nhắn khách hỏi trong cộng đồng</label>
-                <textarea
-                  rows={2}
-                  value={radarText}
-                  onChange={(e) => setRadarText(e.target.value)}
-                  className="w-full rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-950 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-950"
-                />
-              </div>
-              <Button type="submit" className="w-full" disabled={analyzingRadar}>
-                <Radio className="w-4 h-4" />
-                {analyzingRadar ? 'Đang phân tích...' : 'Phân tích nhu cầu & Tạo câu mời kèm UTM'}
-              </Button>
-            </form>
+                    <div className="font-display font-semibold text-base text-[#0A2540]">
+                      {post.headline}
+                    </div>
+                    <div className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                      {post.body_text}
+                    </div>
 
-            <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-              {radarOpportunities.map((opp) => (
-                <div key={opp.id} className="rounded-lg border border-zinc-200 bg-white p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            onSimulateClickId({
+                              clickId: post.click_id,
+                              skuCode: post.sku_code,
+                              label: `Khách từ bài ${post.sku_code}`
+                            })
+                          }
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          Mô phỏng khách bấm vào Bot
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            copyText(`p_${post.id}`, `${post.headline}\n\n${post.body_text}\n${post.utm_url}`)
+                          }
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          {copiedId === `p_${post.id}` ? 'Đã sao chép' : 'Copy bài + Link'}
+                        </Button>
+                      </div>
+                      <a
+                        href={post.utm_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 hover:text-sky-900"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Thử link /go
+                      </a>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 2: OUTBOUND RADAR */}
+      {stageTab === 'radar' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <Card className="lg:col-span-5">
+            <CardHeader className="pb-4">
+              <CardTitle className="text-base">Radar phân tích nhu cầu cộng đồng</CardTitle>
+              <CardDescription>
+                Dán bình luận khách đang tìm dịch vụ trong group Telegram/Facebook — Radar chấm điểm nhu cầu, chọn đúng SKU và tạo câu mời an toàn (không tự spam DM).
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleAnalyzeRadar} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">Group / Nguồn cộng đồng</label>
+                    <Input value={radarGroup} onChange={(e) => setRadarGroup(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">Tên người hỏi</label>
+                    <Input value={radarAuthor} onChange={(e) => setRadarAuthor(e.target.value)} />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Nội dung khách đang hỏi tìm dịch vụ</label>
+                  <textarea
+                    rows={4}
+                    value={radarText}
+                    onChange={(e) => setRadarText(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-[#0A2540] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/35 focus-visible:border-sky-400"
+                  />
+                </div>
+                <Button type="submit" className="w-full" disabled={analyzingRadar}>
+                  <Radio className="w-4 h-4" />
+                  {analyzingRadar ? 'Đang phân tích nhu cầu...' : 'Phân tích nhu cầu & Tạo câu mời UTM'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <div className="lg:col-span-7 space-y-3.5">
+            {radarOpportunities.map((opp) => (
+              <Card key={opp.id}>
+                <CardContent className="p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge variant={opp.status === 'CONVERTED' ? 'success' : 'warning'}>
-                        {opp.status === 'CONVERTED' ? 'Đã bấm vào Bot' : 'Chờ Sale mời'}
+                        {opp.status === 'CONVERTED' ? 'Khách đã vào Bot' : 'Chờ Sale gửi lời mời'}
                       </Badge>
-                      <Badge variant="outline" className="font-mono">{opp.detected_sku}</Badge>
-                      <span className="text-xs font-medium text-zinc-700">{opp.author_name}</span>
+                      <Badge variant="outline" className="font-mono">
+                        {opp.detected_sku}
+                      </Badge>
+                      <span className="text-xs font-semibold text-[#0A2540]">{opp.author_name}</span>
                     </div>
-                    <span className="text-[11px] text-zinc-500">{opp.group_name}</span>
+                    <span className="text-[11px] text-slate-400">{opp.group_name}</span>
                   </div>
-                  <div className="rounded bg-zinc-50 border border-zinc-200 px-3 py-2 text-xs italic text-zinc-700">
-                    "{opp.message_text}"
+
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5 text-xs italic text-slate-700">
+                    “{opp.message_text}”
                   </div>
-                  <div className="text-xs text-zinc-900 font-medium">{opp.intent_summary}</div>
-                  <div className="text-xs text-zinc-600 bg-sky-50/70 border border-sky-200/80 rounded p-2.5 whitespace-pre-line">
-                    <span className="font-semibold text-sky-900 block mb-1">Câu gợi ý gửi khách (kèm link UTM):</span>
-                    {opp.suggested_reply}
+
+                  <div className="text-xs font-medium text-[#0A2540]">{opp.intent_summary}</div>
+
+                  <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 p-3 text-xs text-slate-700 space-y-1 whitespace-pre-line">
+                    <div className="font-semibold text-sky-900">Câu mời gợi ý gửi khách (đã gắn link UTM):</div>
+                    <div>{opp.suggested_reply}</div>
                   </div>
+
                   <div className="flex flex-wrap gap-2 pt-1">
                     <Button
                       size="sm"
@@ -366,49 +518,40 @@ export default function FlowsTab({
                       }
                     >
                       <Play className="w-3.5 h-3.5" />
-                      Test khách bấm từ Radar vào Bot
+                      Test khách bấm từ Radar
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => copyText(`r_${opp.id}`, opp.suggested_reply)}>
                       <Copy className="w-3.5 h-3.5" />
-                      {copiedId === `r_${opp.id}` ? 'Đã copy!' : 'Copy câu mời'}
+                      {copiedId === `r_${opp.id}` ? 'Đã sao chép' : 'Copy câu mời'}
                     </Button>
                   </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* LUỒNG 3: KHÁCH ĐANG PHÂN VÂN -> CHĂM SÓC & GIỚI THIỆU DỊCH VỤ */}
-      <Card>
-        <CardHeader className="pb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <Badge variant="warning">Luồng 3 — Retention & Retarget</Badge>
-                <span className="text-xs text-zinc-500">Tự động dừng nếu khách đã chốt, /stop hoặc Nhân viên đang chat 1-1</span>
-              </div>
-              <CardTitle className="text-base flex items-center gap-2">
-                <Megaphone className="w-4 h-4" />
-                Khách đang phân vân → Bám đuổi +30p / +24h / +72h & Giới thiệu dịch vụ
-              </CardTitle>
-            </div>
+                </CardContent>
+              </Card>
+            ))}
           </div>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Card 3A: Bám đuổi phiên hỏi dở */}
-          <div className="lg:col-span-2 space-y-3">
-            <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
-              Danh sách khách đang phân vân ({hesitatingLeads.length})
-            </div>
-            {hesitatingLeads.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
-                Hiện chưa có khách đang phân vân ở thương hiệu này. Hãy vào Tab Chat tạo khách xem báo giá rồi chưa chốt để thử Luồng 3!
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {hesitatingLeads.map((lead) => {
+        </div>
+      )}
+
+      {/* STAGE 3: NURTURE & RETARGET */}
+      {stageTab === 'nurture' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <Card className="lg:col-span-7">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Users className="w-4 h-4 text-emerald-600" />
+                Khách đang cân nhắc chưa chốt ({hesitatingLeads.length})
+              </CardTitle>
+              <CardDescription>
+                Tự động dừng gửi tin chăm sóc nếu khách đã chốt lịch, bấm dừng nhận tin, hoặc đang trao đổi với chuyên viên 1-1.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {hesitatingLeads.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+                  Hiện chưa có khách nào đang phân vân ở thương hiệu này. Hãy vào <strong>Hộp thư Đa kênh</strong> tạo khách xem báo giá rồi chưa chốt để thử Luồng 3.
+                </div>
+              ) : (
+                hesitatingLeads.map((lead) => {
                   let draft = {};
                   try {
                     draft = JSON.parse(lead.draft_json || '{}');
@@ -418,108 +561,125 @@ export default function FlowsTab({
                   const checked = selectedLeadIds.includes(lead.lead_id);
                   const isStaffOwned = lead.chat_mode !== 'BOT_AUTO';
                   const pMeta = PLATFORM_META[lead.platform] || PLATFORM_META.telegram;
+                  const stageInfo = LEAD_STAGE_META[lead.stage] || { label: lead.stage, variant: 'outline' };
+
                   return (
-                    <div key={lead.lead_id} className="rounded-lg border border-zinc-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 rounded border-zinc-300"
-                          checked={checked}
-                          disabled={isStaffOwned || lead.opted_out === 1}
-                          onChange={(e) => {
-                            if (e.target.checked) setSelectedLeadIds((prev) => [...prev, lead.lead_id]);
-                            else setSelectedLeadIds((prev) => prev.filter((x) => x !== lead.lead_id));
-                          }}
-                        />
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-sm text-zinc-950">{lead.full_name}</span>
-                            <Badge variant={pMeta.badgeVariant}>{pMeta.name}</Badge>
-                            {lead.is_simulated === 0 && <Badge variant="success">TELEGRAM THẬT</Badge>}
-                            {isStaffOwned && <Badge variant="info">Đang có Nhân viên 1-1</Badge>}
-                            {lead.opted_out === 1 && <Badge variant="danger">Đã /stop</Badge>}
+                    <div
+                      key={lead.lead_id}
+                      className="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="mt-1 h-4 w-4 rounded border-slate-300 accent-[#0A2540]"
+                            checked={checked}
+                            disabled={isStaffOwned || lead.opted_out === 1}
+                            onChange={(e) => {
+                              if (e.target.checked) setSelectedLeadIds((prev) => [...prev, lead.lead_id]);
+                              else setSelectedLeadIds((prev) => prev.filter((x) => x !== lead.lead_id));
+                            }}
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-sm text-[#0A2540]">{lead.full_name}</span>
+                              <Badge variant={pMeta.badgeVariant}>{pMeta.name}</Badge>
+                              <Badge variant={stageInfo.variant}>{stageInfo.label}</Badge>
+                              {isStaffOwned && <Badge variant="info">Chuyên viên đang giữ 1-1</Badge>}
+                              {lead.opted_out === 1 && <Badge variant="danger">Đã dừng nhận tin</Badge>}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-1">
+                              Quan tâm: <strong className="font-mono text-slate-700">{draft.skuCode || 'Đang tư vấn'}</strong>
+                              {draft.checkInDate ? ` · Ngày ${draft.checkInDate}` : ''}
+                              {` · Đã nhắc: `}
+                              <strong>{lead.nurture_step} lần</strong>
+                            </div>
                           </div>
-                          <div className="text-xs text-zinc-600 mt-1">
-                            Đang phân vân: <strong className="font-mono">{draft.skuCode || 'Chưa chọn SKU'}</strong>
-                            {draft.checkInDate ? ` • Ngày ${draft.checkInDate}` : ''}
-                            {' • '}Đã nhắc: <strong>{lead.nurture_step} lần</strong>
-                          </div>
-                        </div>
+                        </label>
+
+                        <Button size="sm" variant="ghost" onClick={() => onOpenLeadThread(lead.lead_id)}>
+                          <MessageSquare className="w-3.5 h-3.5" /> Mở chat
+                        </Button>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+
+                      <div className="flex flex-wrap items-center gap-1.5 pl-7">
                         {['+30p', '+24h', '+72h'].map((step) => (
                           <Button
                             key={step}
                             size="sm"
                             variant="outline"
-                            disabled={isStaffOwned || lead.opted_out === 1 || nurtureBusy === `${lead.lead_id}:${step}`}
+                            disabled={
+                              isStaffOwned || lead.opted_out === 1 || nurtureBusy === `${lead.lead_id}:${step}`
+                            }
                             onClick={() => handleFastForwardNurture(lead.lead_id, step)}
                           >
-                            <FastForward className="w-3 h-3" />
-                            Tua {step}
+                            <FastForward className="w-3 h-3 text-slate-500" />
+                            Tua nhanh {step}
                           </Button>
                         ))}
-                        <Button size="sm" variant="secondary" onClick={() => onOpenLeadThread(lead.lead_id)}>
-                          Xem chat
-                        </Button>
                       </div>
                     </div>
                   );
-                })}
-              </div>
-            )}
-          </div>
+                })
+              )}
+            </CardContent>
+          </Card>
 
-          {/* Card 3B: Bắn chiến dịch giới thiệu gói dịch vụ */}
-          <div className="space-y-4">
-            <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 space-y-3">
-              <div className="text-sm font-semibold text-zinc-950">Chiến dịch giới thiệu gói dịch vụ</div>
-              <p className="text-xs text-zinc-600">
-                Chọn 1 gói ưu đãi/combo phù hợp từ Catalog và gửi tới {selectedLeadIds.length} khách đang phân vân đã tick (kèm link <code>utm_medium=retarget_nurture</code>).
-              </p>
-              <div>
-                <label className="block text-xs font-medium text-zinc-600 mb-1">Gói dịch vụ / SKU giới thiệu</label>
-                <Select value={campaignSku} onChange={(e) => setCampaignSku(e.target.value)}>
-                  {activeBrand.skus.map((s) => (
-                    <option key={s.code} value={s.code}>
-                      {s.code} — {s.name} ({formatVnd(s.price)})
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <Button
-                className="w-full"
-                disabled={selectedLeadIds.length === 0 || nurtureBusy === 'campaign'}
-                onClick={handleSendOfferCampaign}
-              >
-                <Send className="w-4 h-4" />
-                {nurtureBusy === 'campaign'
-                  ? 'Đang gửi chiến dịch...'
-                  : `Gửi giới thiệu cho ${selectedLeadIds.length} khách`}
-              </Button>
-            </div>
+          <div className="lg:col-span-5 space-y-4">
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm">Chiến dịch giới thiệu gói ưu đãi</CardTitle>
+                <CardDescription>
+                  Gửi kèm liên kết có tham số retarget tới {selectedLeadIds.length} khách đang chọn để kéo lại phiên đặt lịch.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1.5">Gói dịch vụ / SKU đính kèm</label>
+                  <Select value={campaignSku} onChange={(e) => setCampaignSku(e.target.value)}>
+                    {activeBrand.skus.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.code} — {s.name} ({formatVnd(s.price)})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <Button
+                  className="w-full"
+                  disabled={selectedLeadIds.length === 0 || nurtureBusy === 'campaign'}
+                  onClick={handleSendOfferCampaign}
+                >
+                  <Send className="w-4 h-4" />
+                  {nurtureBusy === 'campaign'
+                    ? 'Đang gửi...'
+                    : `Gửi lời mời cho ${selectedLeadIds.length} khách`}
+                </Button>
+              </CardContent>
+            </Card>
 
-            <div className="rounded-lg border border-zinc-200 bg-white p-3.5 space-y-2">
-              <div className="text-xs font-semibold text-zinc-700">Nhật ký chăm sóc gần đây</div>
-              <div className="space-y-2 max-h-56 overflow-y-auto">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">Nhật ký chăm sóc tự động gần đây</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 max-h-64 overflow-y-auto thin-scroll">
                 {nurtureLogs.length === 0 ? (
-                  <div className="text-xs text-zinc-400">Chưa có tin nhắn chăm sóc nào được bắn.</div>
+                  <div className="text-xs text-slate-400 py-3">Chưa có tin nhắn chăm sóc nào được gửi.</div>
                 ) : (
                   nurtureLogs.slice(0, 8).map((log) => (
-                    <div key={log.id} className="rounded border border-zinc-100 bg-zinc-50 p-2 text-xs">
-                      <div className="flex justify-between text-[11px] text-zinc-500 mb-1">
-                        <span className="font-semibold text-zinc-800">{log.trigger_type}</span>
+                    <div key={log.id} className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-xs space-y-1">
+                      <div className="flex justify-between text-[11px] text-slate-500">
+                        <span className="font-semibold text-[#0A2540]">{log.trigger_type}</span>
                         <span>{log.created_at}</span>
                       </div>
-                      <div className="text-zinc-700 line-clamp-2">{renderRichText(log.message_text)}</div>
+                      <div className="text-slate-600 line-clamp-2">{renderRichText(log.message_text)}</div>
                     </div>
                   ))
                 )}
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      )}
     </div>
   );
 }

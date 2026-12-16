@@ -1,10 +1,38 @@
 import React from 'react';
 
-export const APP_BASE = window.location.pathname.startsWith('/vn-booking') ? '/vn-booking' : '';
+export const APP_BASE =
+  typeof window !== 'undefined' && window.location.pathname.startsWith('/vn-booking')
+    ? '/vn-booking'
+    : '';
+
 export const apiUrl = (path) => `${APP_BASE}${path}`;
+
+export function getBrandCoverUrl(brand) {
+  if (!brand?.coverImage) return '';
+  if (/^https?:\/\//.test(brand.coverImage)) return brand.coverImage;
+  return apiUrl(brand.coverImage);
+}
 
 export function formatVnd(n) {
   return `${Math.round(Number(n || 0)).toLocaleString('vi-VN')}₫`;
+}
+
+export function formatPriceSmart(n) {
+  const num = Number(n || 0);
+  if (num >= 1_000_000_000) {
+    const ty = num / 1_000_000_000;
+    const str = Number.isInteger(ty) ? String(ty) : ty.toFixed(1).replace('.', ',');
+    return `${str} tỷ ₫`;
+  }
+  return formatVnd(num);
+}
+
+export function formatDepositRule(brandSettings) {
+  if (!brandSettings || Number(brandSettings.require_deposit) !== 1) return 'Đang tắt';
+  const fixed = Number(brandSettings.deposit_fixed_vnd || 0);
+  if (fixed > 0) return formatVnd(fixed);
+  const pct = Number(brandSettings.deposit_percent || 30);
+  return `${pct}% giá trị đơn`;
 }
 
 export function formatDateVi(iso) {
@@ -15,48 +43,96 @@ export function formatDateVi(iso) {
 
 export function formatBookingSchedule(b) {
   if (!b) return '';
-  if (b.time_slot) return `${formatDateVi(b.check_in_date)} • ${b.time_slot}`;
+  if (b.time_slot) return `${formatDateVi(b.check_in_date)} · ${b.time_slot}`;
   if (b.check_out_date) return `${formatDateVi(b.check_in_date)} → ${formatDateVi(b.check_out_date)}`;
   return formatDateVi(b.check_in_date);
 }
 
+export const ARCHETYPE_LABELS = {
+  ROOM_NIGHT: 'Lưu trú theo đêm',
+  TIME_SLOT: 'Lịch dịch vụ theo giờ',
+  VIEWING_APPOINTMENT: 'Lịch hẹn thực tế'
+};
+
+export const LEAD_STAGE_META = {
+  NEW: { label: 'Khách mới', variant: 'outline' },
+  HESITATING: { label: 'Đang cân nhắc', variant: 'warning' },
+  HANDOFF_STAFF: { label: 'Cần chuyên viên', variant: 'info' },
+  CONVERTED: { label: 'Đã chốt lịch', variant: 'success' },
+  CONFIRMED: { label: 'Đã chốt lịch', variant: 'success' },
+  RESCHEDULED: { label: 'Đã dời lịch', variant: 'info' },
+  CHECKED_IN: { label: 'Đã Check-in', variant: 'success' },
+  PENDING_STAFF: { label: 'Chờ duyệt 1-1', variant: 'warning' },
+  CANCELLED: { label: 'Đã huỷ', variant: 'danger' },
+  OPTED_OUT: { label: 'Đã tạm dừng', variant: 'danger' }
+};
+
+export const UTM_SOURCE_LABELS = {
+  facebook_ads: 'Facebook Ads',
+  tiktok_ads: 'TikTok Ads',
+  instagram_ads: 'Instagram Ads',
+  instagram_story: 'Instagram Story',
+  telegram_channel: 'Telegram Channel',
+  telegram_radar: 'Radar Telegram',
+  zalo_ads: 'Zalo Ads',
+  zalo_oa: 'Zalo OA',
+  community_radar: 'Group Cộng đồng',
+  sales_demo: 'Link Quét Sale',
+  qr_demo: 'Quét QR Trực tiếp',
+  promo_landing: 'Trang Giới thiệu',
+  nurture_campaign: 'Chiến dịch Chăm lại',
+  direct: 'Trực tiếp'
+};
+
+export function formatUtmSource(source) {
+  if (!source) return 'Trực tiếp';
+  return UTM_SOURCE_LABELS[source] || source.replace(/_/g, ' ');
+}
+
 export const BOOKING_STATUS_META = {
-  CONFIRMED: { label: 'Đã chốt (Confirmed)', variant: 'success' },
-  RESCHEDULED: { label: 'Đã dời lịch (Rescheduled)', variant: 'info' },
+  ALL: { label: 'Tất cả', variant: 'outline' },
+  CONFIRMED: { label: 'Đã chốt lịch', variant: 'success' },
+  RESCHEDULED: { label: 'Đã dời lịch', variant: 'info' },
   CHECKED_IN: { label: 'Đã Check-in QR', variant: 'success' },
-  PENDING_STAFF: { label: 'Chờ nhân viên duyệt', variant: 'warning' },
+  PENDING_STAFF: { label: 'Chờ duyệt 1-1', variant: 'warning' },
   CANCELLED: { label: 'Đã huỷ (Hoàn kho)', variant: 'danger' }
 };
 
 export const CHAT_MODE_META = {
-  BOT_AUTO: { label: '1. Bot tự chốt', shortLabel: 'Bot Auto', variant: 'default' },
-  STAFF_1ON1: { label: '2. Nhân viên 1-1', shortLabel: 'Nhân viên 1-1', variant: 'info' },
-  BOT_TO_STAFF: { label: '3. Bot → Người', shortLabel: 'Bot → Người', variant: 'warning' }
+  BOT_AUTO: { label: 'AI Tự động chốt', shortLabel: 'AI Tự chốt', variant: 'default' },
+  STAFF_1ON1: { label: 'Chuyên viên 1-1', shortLabel: 'Chuyên viên 1-1', variant: 'info' },
+  BOT_TO_STAFF: { label: 'AI bàn giao Người', shortLabel: 'Bot → Người', variant: 'warning' }
 };
 
 export const FLOW_LABELS = {
-  inbound: 'Luồng 1: Khách chủ động (Inbound)',
-  radar: 'Luồng 2: Radar tìm khách',
-  nurture: 'Luồng 3: Chăm lại khách phân vân'
+  inbound: 'Khách chủ động (Inbound)',
+  radar: 'Radar săn khách',
+  nurture: 'Chăm lại khách phân vân'
 };
 
 export const PLATFORM_META = {
   telegram: {
     name: 'Telegram',
-    bgHeader: 'bg-sky-50 border-sky-200',
+    bgHeader: 'bg-sky-50/70 border-sky-200/80',
+    dotClass: 'bg-sky-500',
+    avatarBg: 'bg-sky-100 text-sky-800 border-sky-200',
     badgeText: 'Telegram',
     badgeVariant: 'info'
   },
   zalo: {
     name: 'Zalo OA',
-    bgHeader: 'bg-blue-50 border-blue-200',
-    badgeText: 'Zalo OA [Simulator]',
+    bgHeader: 'bg-blue-50/70 border-blue-200/80',
+    dotClass: 'bg-blue-600',
+    avatarBg: 'bg-blue-100 text-blue-800 border-blue-200',
+    badgeText: 'Zalo OA · Mô phỏng',
     badgeVariant: 'info'
   },
   whatsapp: {
     name: 'WhatsApp',
-    bgHeader: 'bg-emerald-50 border-emerald-200',
-    badgeText: 'WhatsApp [Simulator]',
+    bgHeader: 'bg-emerald-50/70 border-emerald-200/80',
+    dotClass: 'bg-emerald-500',
+    avatarBg: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    badgeText: 'WhatsApp · Mô phỏng',
     badgeVariant: 'success'
   }
 };
@@ -80,7 +156,7 @@ export function renderRichText(text = '') {
             href: part,
             target: '_blank',
             rel: 'noreferrer',
-            className: 'underline decoration-dotted break-all font-medium hover:opacity-80'
+            className: 'underline decoration-dotted break-all font-medium text-sky-700 hover:text-sky-900'
           },
           part
         );
