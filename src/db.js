@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { BRANDS, DEFAULT_BRAND_ID, getBrand } from './catalogData.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, '..', 'data');
@@ -9,195 +10,196 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'growth_crm.sqlite');
+const dbPath = process.env.DB_FILE || path.join(dataDir, 'vn_booking_crm.sqlite');
 export const db = new DatabaseSync(dbPath);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
 
+  CREATE TABLE IF NOT EXISTS brand_settings (
+    brand_id TEXT PRIMARY KEY,
+    confirm_mode TEXT NOT NULL,
+    is_default_bot_brand INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
   CREATE TABLE IF NOT EXISTS utm_clicks (
     click_id TEXT PRIMARY KEY,
+    brand_id TEXT NOT NULL,
+    sku_code TEXT DEFAULT '',
+    flow_type TEXT DEFAULT 'inbound',
+    platform TEXT DEFAULT 'telegram',
     utm_source TEXT DEFAULT 'direct',
     utm_medium TEXT DEFAULT 'none',
     utm_campaign TEXT DEFAULT 'general',
     utm_content TEXT DEFAULT '',
     utm_term TEXT DEFAULT '',
-    target_branch TEXT DEFAULT 'all',
-    ip_hint TEXT DEFAULT '',
+    intent_context_json TEXT DEFAULT '{}',
     user_agent TEXT DEFAULT '',
-    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    clicks_count INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
+  CREATE TABLE IF NOT EXISTS promo_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT NOT NULL,
+    sku_code TEXT NOT NULL,
+    platform_target TEXT DEFAULT 'facebook_telegram',
+    headline TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    utm_source TEXT NOT NULL,
+    utm_campaign TEXT NOT NULL,
+    click_id TEXT NOT NULL,
+    utm_url TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
+  CREATE TABLE IF NOT EXISTS radar_opportunities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT NOT NULL,
+    platform TEXT DEFAULT 'telegram',
+    group_name TEXT NOT NULL,
+    group_handle TEXT DEFAULT '',
+    author_name TEXT NOT NULL,
+    author_handle TEXT DEFAULT '',
+    message_text TEXT NOT NULL,
+    detected_sku TEXT DEFAULT '',
+    budget_hint INTEGER DEFAULT 0,
+    dates_hint TEXT DEFAULT '',
+    guests_hint INTEGER DEFAULT 2,
+    intent_summary TEXT NOT NULL,
+    suggested_reply TEXT NOT NULL,
+    click_id TEXT NOT NULL,
+    utm_url TEXT NOT NULL,
+    status TEXT DEFAULT 'NEW',
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
   );
 
   CREATE TABLE IF NOT EXISTS leads (
-    telegram_id TEXT PRIMARY KEY,
+    lead_id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    brand_id TEXT NOT NULL,
+    platform TEXT DEFAULT 'telegram',
+    is_simulated INTEGER DEFAULT 1,
     username TEXT DEFAULT '',
-    first_name TEXT DEFAULT 'Гость',
-    channel_type TEXT DEFAULT 'telegram',
+    full_name TEXT NOT NULL,
+    phone TEXT DEFAULT '',
+    first_click_id TEXT DEFAULT '',
+    flow_origin TEXT DEFAULT 'inbound',
+    utm_source TEXT DEFAULT 'direct',
+    utm_medium TEXT DEFAULT 'none',
+    utm_campaign TEXT DEFAULT 'organic',
+    utm_content TEXT DEFAULT '',
+    chat_mode TEXT DEFAULT 'BOT_AUTO',
+    handoff_reason TEXT DEFAULT '',
+    stage TEXT DEFAULT 'NEW',
+    lead_score INTEGER DEFAULT 35,
+    bot_state TEXT DEFAULT 'IDLE',
+    draft_json TEXT DEFAULT '{}',
+    nurture_step INTEGER DEFAULT 0,
+    opted_out INTEGER DEFAULT 0,
+    last_active_at TEXT DEFAULT (datetime('now', '+7 hours')),
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id TEXT NOT NULL,
+    brand_id TEXT NOT NULL,
+    sender_role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    buttons_json TEXT DEFAULT '[]',
+    tag TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
+  CREATE TABLE IF NOT EXISTS bookings (
+    ref_code TEXT PRIMARY KEY,
+    brand_id TEXT NOT NULL,
+    lead_id TEXT NOT NULL,
+    platform TEXT DEFAULT 'telegram',
+    guest_name TEXT NOT NULL,
+    guest_phone TEXT DEFAULT '',
+    sku_code TEXT NOT NULL,
+    sku_name TEXT NOT NULL,
+    check_in_date TEXT NOT NULL,
+    check_out_date TEXT DEFAULT '',
+    time_slot TEXT DEFAULT '',
+    nights_or_units INTEGER DEFAULT 1,
+    guests_count INTEGER DEFAULT 2,
+    unit_price_vnd INTEGER NOT NULL,
+    weekend_surcharge_vnd INTEGER DEFAULT 0,
+    total_amount_vnd INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    confirm_source TEXT DEFAULT 'INTERNAL_ENGINE',
+    flow_origin TEXT DEFAULT 'inbound',
     first_click_id TEXT DEFAULT '',
     utm_source TEXT DEFAULT 'direct',
     utm_medium TEXT DEFAULT 'none',
     utm_campaign TEXT DEFAULT 'organic',
     utm_content TEXT DEFAULT '',
-    utm_term TEXT DEFAULT '',
-    lead_score INTEGER DEFAULT 20,
-    stage TEXT DEFAULT 'COLD',
-    branch TEXT DEFAULT '',
-    bot_state TEXT DEFAULT 'IDLE',
-    draft_json TEXT DEFAULT '{}',
-    nurture_step INTEGER DEFAULT 0,
-    referred_by TEXT DEFAULT '',
-    last_active_at TEXT DEFAULT (datetime('now', 'localtime')),
-    created_at TEXT DEFAULT (datetime('now', 'localtime'))
-  );
-
-  CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    telegram_id TEXT NOT NULL,
-    direction TEXT NOT NULL,
-    text TEXT NOT NULL,
-    buttons_json TEXT DEFAULT '[]',
-    tag TEXT DEFAULT '',
-    created_at TEXT DEFAULT (datetime('now', 'localtime'))
-  );
-
-  CREATE TABLE IF NOT EXISTS bookings (
-    ref_code TEXT PRIMARY KEY,
-    telegram_id TEXT NOT NULL,
-    guest_name TEXT NOT NULL,
-    guest_contact TEXT DEFAULT '',
-    facility TEXT NOT NULL,
-    service_name TEXT NOT NULL,
-    booking_date TEXT NOT NULL,
-    guests_count TEXT NOT NULL,
-    extra_info TEXT DEFAULT '',
-    gross_amount_vnd INTEGER NOT NULL,
-    commission_rate REAL NOT NULL,
-    commission_vnd INTEGER NOT NULL,
-    utm_source TEXT DEFAULT 'direct',
-    utm_medium TEXT DEFAULT 'none',
-    utm_campaign TEXT DEFAULT 'organic',
-    utm_content TEXT DEFAULT '',
-    is_repeat INTEGER DEFAULT 0,
-    status TEXT DEFAULT 'PENDING',
-    reserved_at TEXT DEFAULT '',
+    previous_schedule TEXT DEFAULT '',
+    cancel_reason TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    confirmed_at TEXT DEFAULT '',
     checked_in_at TEXT DEFAULT '',
-    post_care_sent INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
   );
 
-  CREATE TABLE IF NOT EXISTS radar_alerts (
+  CREATE TABLE IF NOT EXISTS nurture_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_name TEXT NOT NULL,
-    author_name TEXT NOT NULL,
+    brand_id TEXT NOT NULL,
+    lead_id TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    sku_code TEXT DEFAULT '',
     message_text TEXT NOT NULL,
-    detected_intent TEXT NOT NULL,
-    matched_keywords TEXT NOT NULL,
-    suggested_reply_ru TEXT NOT NULL,
-    utm_link TEXT NOT NULL,
-    created_at TEXT DEFAULT (datetime('now', 'localtime'))
-  );
-
-  CREATE TABLE IF NOT EXISTS hunted_leads (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    found_at TEXT NOT NULL,
-    intent TEXT NOT NULL,
-    group_handle TEXT NOT NULL,
-    group_title TEXT DEFAULT '',
-    author TEXT NOT NULL,
-    direct_dm_url TEXT DEFAULT '',
-    message_url TEXT UNIQUE,
-    text TEXT NOT NULL,
-    outreach_status TEXT DEFAULT 'NEW',
-    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+    utm_url TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
   );
 `);
 
-export function computeStage(score, currentStage = 'COLD') {
-  if (currentStage === 'CHECKED_IN' || currentStage === 'BOOKED') return currentStage;
-  if (score >= 70) return 'HOT';
-  if (score >= 45) return 'WARM';
-  return 'COLD';
+export function getNowVnTimestamp() {
+  const now = new Date(Date.now() + 7 * 3600 * 1000);
+  return now.toISOString().slice(0, 19).replace('T', ' ');
 }
 
-export function seedInitialDemoData(baseUrl = 'http://localhost:3456') {
-  const count = db.prepare('SELECT COUNT(*) as c FROM bookings').get().c;
-  if (count > 0) return;
-
-  // Seed sample UTM clicks
-  const insertClick = db.prepare(`
-    INSERT INTO utm_clicks (click_id, utm_source, utm_medium, utm_campaign, utm_content, target_branch)
-    VALUES (?, ?, ?, ?, ?, ?)
+export function ensureBrandSettingsRows() {
+  const upsert = db.prepare(`
+    INSERT OR IGNORE INTO brand_settings (brand_id, confirm_mode, is_default_bot_brand)
+    VALUES (?, ?, ?)
   `);
-  insertClick.run('cid_demo01', 'telegram', 'seeding', 'cl_spa_resort_shuttle', 'group_nyachang_life', 'spa');
-  insertClick.run('cid_demo02', 'yandex', 'cpc', 'nt_hotel_winter_stay', 'search_otel_u_morya', 'hotel');
-  insertClick.run('cid_demo03', 'radar_group', 'keyword_reply', 'cl_spa_camranh', 'chat_camranh_baidai', 'spa');
-  insertClick.run('cid_demo04', '2gis', 'maps_profile', 'cl_spa_geo', '2gis_card_btn', 'spa');
+  for (const b of BRANDS) {
+    upsert.run(b.id, b.defaultConfirmMode, b.id === DEFAULT_BRAND_ID ? 1 : 0);
+  }
+}
 
-  // Seed sample Leads across COLD -> WARM -> BOOKED -> CHECKED_IN
-  const insertLead = db.prepare(`
-    INSERT INTO leads (telegram_id, username, first_name, channel_type, first_click_id, utm_source, utm_medium, utm_campaign, utm_content, lead_score, stage, branch, bot_state, nurture_step)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertLead.run('tg_100201', 'elena_msk', 'Елена К.', 'telegram', 'cid_demo01', 'telegram', 'seeding', 'cl_spa_resort_shuttle', 'group_nyachang_life', 95, 'CHECKED_IN', 'spa', 'BOOKED_DONE', 0);
-  insertLead.run('tg_100202', 'dmitry_spb', 'Дмитрий В.', 'telegram', 'cid_demo02', 'yandex', 'cpc', 'nt_hotel_winter_stay', 'search_otel_u_morya', 90, 'CHECKED_IN', 'hotel', 'BOOKED_DONE', 0);
-  insertLead.run('tg_100203', 'anna_sibir', 'Анна М.', 'telegram', 'cid_demo03', 'radar_group', 'keyword_reply', 'cl_spa_camranh', 'chat_camranh_baidai', 85, 'BOOKED', 'spa', 'BOOKED_DONE', 0);
-  insertLead.run('tg_100204', 'sergey_fit', 'Сергей П.', 'telegram', 'cid_demo04', '2gis', 'maps_profile', 'cl_spa_geo', '2gis_card_btn', 35, 'COLD', 'hotel', 'HOTEL_AWAIT_CONFIRM', 1);
+export function getBrandSettings(brandId) {
+  ensureBrandSettingsRows();
+  const row = db.prepare('SELECT * FROM brand_settings WHERE brand_id = ?').get(brandId);
+  if (row) return row;
+  const brand = getBrand(brandId);
+  return {
+    brand_id: brand.id,
+    confirm_mode: brand.defaultConfirmMode,
+    is_default_bot_brand: brand.id === DEFAULT_BRAND_ID ? 1 : 0
+  };
+}
 
-  // Seed sample Bookings for Monthly Settlement Ledger
-  const insertBooking = db.prepare(`
-    INSERT INTO bookings (
-      ref_code, telegram_id, guest_name, guest_contact, facility, service_name,
-      booking_date, guests_count, extra_info, gross_amount_vnd, commission_rate, commission_vnd,
-      utm_source, utm_medium, utm_campaign, utm_content, is_repeat, status, reserved_at, checked_in_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime','-1 day'), ?)
-  `);
+export function getDefaultBotBrandId() {
+  ensureBrandSettingsRows();
+  const row = db.prepare('SELECT brand_id FROM brand_settings WHERE is_default_bot_brand = 1 LIMIT 1').get();
+  return row ? row.brand_id : DEFAULT_BRAND_ID;
+}
 
-  insertBooking.run(
-    'REF-CL-8104', 'tg_100201', 'Елена К.', '@elena_msk', 'SPA_CL',
-    'Арома-релакс 90 мин + Алоэ после солнца', 'Hôm qua • 15:00', '2 khách',
-    'Đón tại sảnh Selectum Noa Cam Ranh', 1800000, 0.20, 360000,
-    'telegram', 'seeding', 'cl_spa_resort_shuttle', 'group_nyachang_life', 0, 'CHECKED_IN', 'Hôm qua 15:05'
-  );
-  insertBooking.run(
-    'REF-NT-5209', 'tg_100202', 'Дмитрий В.', '@dmitry_spb', 'HOTEL_NT',
-    'Deluxe Sea View (6 đêm • Ưu đãi QR -15%)', '10/12 – 16/12', '2 người lớn',
-    'Thanh toán RUB / Tiền mặt khi nhận phòng', 7200000, 0.15, 1080000,
-    'yandex', 'cpc', 'nt_hotel_winter_stay', 'search_otel_u_morya', 0, 'CHECKED_IN', 'Hôm nay 14:10'
-  );
-  insertBooking.run(
-    'REF-CL-8152', 'tg_100201', 'Елена К. (Đặt lặp lại VIP)', '@elena_msk', 'SPA_CL',
-    'Абонемент 3 сеанса массажа (VIP -25%)', 'Tuần này • Linh hoạt', '2 khách',
-    'Upsell tự động từ Bot sau buổi đầu', 3900000, 0.20, 780000,
-    'telegram', 'bot_upsell', 'cl_spa_resort_shuttle', 'post_order_repeat', 1, 'CHECKED_IN', 'Hôm nay 16:20'
-  );
-  insertBooking.run(
-    'REF-CL-8199', 'tg_100203', 'Анна М.', '@anna_sibir', 'SPA_CL',
-    'Традиционный Вьетнамский СПА 90 мин', 'Hôm nay • 18:30', '3 khách',
-    'Đón tại Swandor Cam Ranh', 2550000, 0.20, 510000,
-    'radar_group', 'keyword_reply', 'cl_spa_camranh', 'chat_camranh_baidai', 0, 'RESERVED', ''
-  );
-
-  // Seed sample Radar hits
-  const insertRadar = db.prepare(`
-    INSERT INTO radar_alerts (group_name, author_name, message_text, detected_intent, matched_keywords, suggested_reply_ru, utm_link)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertRadar.run(
-    'Камрань / Бай Зай Чат 🇻🇳',
-    '@ivan_tour',
-    'Всем привет! Отдыхаем в Swandor на Бай Зай, подскажите где рядом хороший массаж или спа с трансфером? В отеле цены космос 😅',
-    'SPA_CL',
-    'спа, массаж, бай зай, трансфер',
-    'Привет! Рядом с вами в Камрани есть большой СПА-центр (60 кабинетов), делают бесплатный трансфер прямо от Swandor за 10 минут + скидка 20% по купону в боте:',
-    `${baseUrl}/go?utm_source=radar_group&utm_medium=keyword_reply&utm_campaign=cl_spa_camranh&utm_content=swandor_chat&branch=spa`
-  );
-  insertRadar.run(
-    'Нячанг Жизнь и Отдых 🌴',
-    '@olga_winter',
-    'Ребята, посоветуйте хороший отель в Нячанге у моря на 2 недели в декабре, желательно чтобы можно было оплатить рублями или наличкой без карты!',
-    'HOTEL_NT',
-    'отель, нячанг, у моря, рублями, без карты',
-    'Здравствуйте! Посмотрите наш отель в Нячанге (100 номеров у моря) — бронь без иностранной карты, принимаем рубли/наличные, в боте дают -15% и видео номеров:',
-    `${baseUrl}/go?utm_source=radar_group&utm_medium=keyword_reply&utm_campaign=nt_hotel_winter&utm_content=nyachang_life&branch=hotel`
-  );
+export function setBrandSettings(brandId, { confirmMode, isDefaultBotBrand }) {
+  ensureBrandSettingsRows();
+  const now = getNowVnTimestamp();
+  if (confirmMode && (confirmMode === 'AUTO_INVENTORY' || confirmMode === 'STAFF_APPROVAL')) {
+    db.prepare('UPDATE brand_settings SET confirm_mode = ?, updated_at = ? WHERE brand_id = ?').run(confirmMode, now, brandId);
+  }
+  if (isDefaultBotBrand === true) {
+    db.prepare('UPDATE brand_settings SET is_default_bot_brand = 0').run();
+    db.prepare('UPDATE brand_settings SET is_default_bot_brand = 1, updated_at = ? WHERE brand_id = ?').run(now, brandId);
+  }
+  return getBrandSettings(brandId);
 }

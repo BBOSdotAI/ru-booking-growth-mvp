@@ -5,7 +5,7 @@ import path from 'node:path';
 
 export default defineConfig({
   root: 'client',
-  base: '/telegram-leads/',
+  base: '/vn-booking/',
   plugins: [react(), tailwindcss()],
   build: {
     outDir: path.resolve('dist'),
