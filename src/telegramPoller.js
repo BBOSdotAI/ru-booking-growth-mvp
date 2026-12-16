@@ -56,8 +56,15 @@ export async function startTelegramBotIfConfigured(baseUrl) {
     if (me?.ok && me.result?.username) {
       botUsername = me.result.username;
     }
+    await callTelegramApi('deleteWebhook', { drop_pending_updates: false }).catch(() => {});
+    await callTelegramApi('setMyCommands', {
+      commands: [
+        { command: 'start', description: 'Bắt đầu tư vấn & kiểm tra lịch trống' },
+        { command: 'stop', description: 'Tạm dừng tin nhắn tự động' }
+      ]
+    }).catch(() => {});
   } catch (err) {
-    console.warn('[Telegram getMe warning]', err.message);
+    console.warn('[Telegram init warning]', err.message);
   }
 
   registerTelegramAdapters({
