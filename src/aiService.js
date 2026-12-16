@@ -24,13 +24,13 @@ async function callOptionalLlm(systemPrompt, userPrompt) {
   try {
     if (provider === 'gemini') {
       const apiKey = process.env.GEMINI_API_KEY.trim();
-      const model = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(6500),
+          signal: AbortSignal.timeout(15000),
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
