@@ -42,6 +42,7 @@ const RADAR_PRESETS = {
 };
 
 export default function FlowsTab({
+  repId = 'main',
   activeBrand,
   promoPosts,
   radarOpportunities,
@@ -101,6 +102,7 @@ export default function FlowsTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          repId,
           brandId: activeBrand.id,
           skuCode: promoSku,
           utmSource,
@@ -127,6 +129,7 @@ export default function FlowsTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          repId,
           brandId: activeBrand.id,
           groupName: radarGroup,
           authorName: radarAuthor,
@@ -173,6 +176,7 @@ export default function FlowsTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          repId,
           brandId: activeBrand.id,
           leadIds: selectedLeadIds,
           offerSkuCode: campaignSku

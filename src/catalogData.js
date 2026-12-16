@@ -1,4 +1,4 @@
-// Catalog & Domain Helpers for 5 Vietnamese SME Industries
+// Catalog & Domain Helpers for 5 Vietnamese SME Industries + Dynamic Custom Brands
 
 export const DEFAULT_BRAND_ID = 'still_saigon';
 
@@ -11,9 +11,15 @@ export const BRANDS = [
     name: 'The Still Saigon',
     tagline: 'Boutique hotel tại trung tâm Quận 1, TP.HCM',
     location: 'Quận 1, TP.HCM',
+    address: '42 Lý Tự Trọng, Phường Bến Nghé, Quận 1, TP.HCM',
+    hotline: '028 3822 8899',
+    faqNotes: 'Có hầm đậu ô tô & xe máy miễn phí (B1), miễn phí trẻ em dưới 6 tuổi ngủ chung giường, hỗ trợ xuất hoá đơn đỏ VAT công ty và nhận phòng sớm theo tình trạng thực tế.',
     target: 'Business travelers, couples, international tourists',
     archetype: 'ROOM_NIGHT',
     defaultConfirmMode: 'AUTO_INVENTORY',
+    defaultRequireDeposit: 1,
+    defaultDepositPercent: 30,
+    defaultDepositFixedVnd: 0,
     weekendSurchargeRate: 0.15,
     policies: 'Check-in 14:00 • Check-out 12:00 • Buffet sáng • Wi-Fi • Hồ bơi • Phụ thu cuối tuần (T6, T7) +15%',
     actionLabel: 'Đặt phòng',
@@ -76,9 +82,15 @@ export const BRANDS = [
     name: 'The Palm Retreat',
     tagline: 'Resort nghỉ dưỡng biển tại Phú Quốc',
     location: 'Phú Quốc, Kiên Giang',
+    address: 'Bãi Trường, Xã Dương Tơ, TP. Phú Quốc, Kiên Giang',
+    hotline: '0297 399 6688',
+    faqNotes: 'Xe đưa đón sân bay Phú Quốc 2 chiều miễn phí (cách sân bay 12 phút), có bãi biển riêng, hồ bơi vô cực và hỗ trợ nâng cấp Floating Breakfast / Sunset Dining.',
     target: 'Gia đình, honeymoon, nhóm bạn, khách nghỉ dưỡng',
     archetype: 'ROOM_NIGHT',
     defaultConfirmMode: 'AUTO_INVENTORY',
+    defaultRequireDeposit: 1,
+    defaultDepositPercent: 30,
+    defaultDepositFixedVnd: 0,
     weekendSurchargeRate: 0,
     policies: 'Đón tiễn sân bay Phú Quốc • Hồ bơi vô cực • Bãi biển riêng • Hỗ trợ ghép gói trải nghiệm ẩm thực',
     actionLabel: 'Đặt nghỉ dưỡng',
@@ -144,9 +156,15 @@ export const BRANDS = [
     name: 'Serein Wellness Studio',
     tagline: 'Spa chăm sóc da và trị liệu thư giãn tại Quận 3, TP.HCM',
     location: 'Quận 3, TP.HCM',
+    address: '118 Tú Xương, Phường Võ Thị Sáu, Quận 3, TP.HCM',
+    hotline: '028 3930 5566',
+    faqNotes: 'Có chỗ đậu xe hơi trước sảnh, phòng VIP đôi cho cặp đôi, kỹ thuật viên nữ/nam chọn theo yêu cầu, không nhận tip bắt buộc.',
     target: 'Nhân viên văn phòng, khách hàng wellness, phụ nữ 25–45 tuổi',
     archetype: 'TIME_SLOT',
     defaultConfirmMode: 'AUTO_INVENTORY',
+    defaultRequireDeposit: 1,
+    defaultDepositPercent: 0,
+    defaultDepositFixedVnd: 100000,
     weekendSurchargeRate: 0,
     slots: ['10:00', '11:30', '14:00', '16:00', '18:00', '19:30'],
     policies: 'Giữ lịch trước 15 phút • Phòng trị liệu riêng • Trà thảo mộc trước & sau buổi',
@@ -225,9 +243,15 @@ export const BRANDS = [
     name: 'Nova Habitat Realty',
     tagline: 'Danh mục bất động sản nhà ở & đầu tư tại TP.HCM',
     location: 'Quận 4 • Quận 7 • Thảo Điền • Bình Thạnh • Thủ Đức',
+    address: 'Tầng 12, Saigon Centre Tower 2, 67 Lê Lợi, Quận 1, TP.HCM',
+    hotline: '0901 888 999',
+    faqNotes: 'Miễn phí 100% phí dẫn xem nhà thực tế, hỗ trợ vay ngân hàng tối đa 70% giá trị tài sản (lãi suất ưu đãi 6,5%/năm), pháp lý sổ hồng từng căn.',
     target: 'Người mua nhà, nhà đầu tư, gia đình trẻ',
     archetype: 'VIEWING_APPOINTMENT',
     defaultConfirmMode: 'STAFF_APPROVAL',
+    defaultRequireDeposit: 0,
+    defaultDepositPercent: 0,
+    defaultDepositFixedVnd: 0,
     weekendSurchargeRate: 0,
     slots: ['09:00', '10:30', '14:00', '16:00'],
     policies: 'Đặt lịch xem nhà thực tế 1-1 cùng chuyên viên • Hỗ trợ bảng tính vay ngân hàng & pháp lý sổ hồng',
@@ -300,9 +324,15 @@ export const BRANDS = [
     name: 'Urban Space Leasing',
     tagline: 'Danh mục căn hộ dịch vụ, văn phòng & mặt bằng thương mại cho thuê',
     location: 'Quận 1 • Quận 3 • Bình Thạnh • Phú Nhuận',
+    address: '205 Nguyễn Văn Trỗi, Quận Phú Nhuận, TP.HCM',
+    hotline: '028 3844 7788',
+    faqNotes: 'Hợp đồng thuê tối thiểu 1 năm (căn hộ có thể linh hoạt 6 tháng), đặt cọc 2 tháng, hỗ trợ miễn phí 15–30 ngày fit-out và xuất hoá đơn VAT đầy đủ.',
     target: 'SME, startup, người thuê nhà, chủ cửa hàng',
     archetype: 'VIEWING_APPOINTMENT',
     defaultConfirmMode: 'STAFF_APPROVAL',
+    defaultRequireDeposit: 0,
+    defaultDepositPercent: 0,
+    defaultDepositFixedVnd: 0,
     weekendSurchargeRate: 0,
     slots: ['09:30', '11:00', '14:30', '16:30'],
     policies: 'Khảo sát mặt bằng trực tiếp • Hỗ trợ báo giá fit-out, hợp đồng thuê linh hoạt 1–5 năm & xuất VAT',
@@ -370,8 +400,27 @@ export const PLATFORMS = [
   { id: 'whatsapp', label: 'WhatsApp', modeLabel: 'SIMULATOR (Chờ duyệt Meta)', isLiveCapable: false }
 ];
 
+let customBrandByIdFn = null;
+let customBrandsByRepFn = null;
+
+export function registerCustomBrandLookup({ findById, listByRep }) {
+  customBrandByIdFn = findById;
+  customBrandsByRepFn = listByRep;
+}
+
 export function getBrand(brandId) {
-  return BRANDS.find((b) => b.id === brandId) || BRANDS[0];
+  const staticFound = BRANDS.find((b) => b.id === brandId);
+  if (staticFound) return staticFound;
+  if (customBrandByIdFn && brandId) {
+    const custom = customBrandByIdFn(brandId);
+    if (custom) return custom;
+  }
+  return BRANDS[0];
+}
+
+export function getAllBrands(repId = 'main') {
+  const customList = customBrandsByRepFn ? customBrandsByRepFn(repId) : [];
+  return [...BRANDS, ...customList];
 }
 
 export function getSku(brandId, skuCode) {
@@ -407,6 +456,17 @@ export function getTodayVnIso() {
   return `${map.year}-${map.month}-${map.day}`;
 }
 
+export function getCurrentVnTimeHHMM() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.hour}:${map.minute}`;
+}
+
 export function parseIsoDateUtc(dateStr) {
   const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
@@ -439,9 +499,8 @@ export function diffNightsIso(checkInStr, checkOutStr) {
 
 export function getUpcomingFridayIso(fromDateStr = getTodayVnIso()) {
   const dt = parseIsoDateUtc(fromDateStr);
-  const dow = dt.getUTCDay(); // 0 Sun .. 5 Fri .. 6 Sat
-  let delta = (5 - dow + 7) % 7;
-  if (delta === 0) delta = 0;
+  const dow = dt.getUTCDay();
+  const delta = (5 - dow + 7) % 7;
   return addDaysIso(fromDateStr, delta);
 }
 
@@ -463,5 +522,5 @@ export function isWeekendNightIso(dateStr) {
   const dt = parseIsoDateUtc(dateStr);
   if (!dt) return false;
   const dow = dt.getUTCDay();
-  return dow === 5 || dow === 6; // Friday or Saturday night
+  return dow === 5 || dow === 6;
 }

@@ -36,7 +36,7 @@ function addDays(iso, days) {
   return dt.toISOString().slice(0, 10);
 }
 
-export default function CatalogTab({ activeBrand, skuInventoryToday, onQuickPromo, onStartChatWithSku }) {
+export default function CatalogTab({ repId = 'main', activeBrand, skuInventoryToday, onQuickPromo, onStartChatWithSku }) {
   const today = getTodayStr();
   const [skuCode, setSkuCode] = useState(activeBrand.skus[0]?.code || '');
   const [checkIn, setCheckIn] = useState(today);
@@ -50,7 +50,7 @@ export default function CatalogTab({ activeBrand, skuInventoryToday, onQuickProm
     setSkuCode(activeBrand.skus[0]?.code || '');
     setTimeSlot(activeBrand.slots?.[0] || '10:00');
     setAvailResult(null);
-  }, [activeBrand.id]);
+  }, [activeBrand.id, repId]);
 
   async function runCheck(overrideSku) {
     const targetSku = overrideSku || skuCode;
@@ -58,6 +58,7 @@ export default function CatalogTab({ activeBrand, skuInventoryToday, onQuickProm
     setChecking(true);
     try {
       const qs = new URLSearchParams({
+        rep: repId,
         brand: activeBrand.id,
         sku: targetSku,
         check_in: checkIn,
@@ -96,8 +97,9 @@ export default function CatalogTab({ activeBrand, skuInventoryToday, onQuickProm
               </CardDescription>
             </div>
           </div>
-          <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700">
-            <strong className="text-zinc-900">Chính sách chuẩn:</strong> {activeBrand.policies}
+          <div className="mt-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700 space-y-1">
+            <div><strong className="text-zinc-900">Địa chỉ & Hotline:</strong> {activeBrand.address || activeBrand.location} • ☎️ {activeBrand.hotline || '1900 8868'}</div>
+            <div><strong className="text-zinc-900">Chính sách chuẩn:</strong> {activeBrand.policies}</div>
           </div>
         </CardHeader>
         <CardContent>
@@ -126,7 +128,7 @@ export default function CatalogTab({ activeBrand, skuInventoryToday, onQuickProm
                   <TableCell className="tabular-nums">{sku.stock}</TableCell>
                   <TableCell>
                     <Badge variant={sku.remainingToday > 0 ? 'success' : 'danger'}>
-                      {sku.remainingToday > 0 ? `Còn ${sku.remainingToday}/${sku.stock}` : 'Hết hôm nay'}
+                      {sku.remainingToday > 0 ? `Còn ${sku.remainingToday}/${sku.totalDailyStock || sku.stock}` : 'Hết hôm nay'}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right">

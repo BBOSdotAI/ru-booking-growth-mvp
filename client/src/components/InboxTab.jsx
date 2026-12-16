@@ -50,6 +50,9 @@ function addDays(iso, days) {
 }
 
 export default function InboxTab({
+  repId = 'main',
+  salesPin = '8888',
+  realtimeTick = 0,
   activeBrand,
   leads,
   selectedLeadId,
@@ -81,6 +84,7 @@ export default function InboxTab({
   const [manualDateOut, setManualDateOut] = useState(addDays(today, 2));
   const [manualSlot, setManualSlot] = useState(activeBrand.slots?.[0] || '14:00');
   const [manualGuests, setManualGuests] = useState(2);
+  const [manualPhone, setManualPhone] = useState('');
 
   // Inline Reschedule State
   const [reschedTargetRef, setReschedTargetRef] = useState('');
@@ -117,7 +121,7 @@ export default function InboxTab({
 
   useEffect(() => {
     fetchThread(selectedLeadId);
-  }, [selectedLeadId]);
+  }, [selectedLeadId, realtimeTick]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -139,6 +143,7 @@ export default function InboxTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          repId,
           brandId: activeBrand.id,
           platform: newPlatform,
           chatMode: newChatMode,
@@ -253,6 +258,7 @@ export default function InboxTab({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          repId,
           brandId: activeBrand.id,
           leadId: lead.lead_id,
           skuCode: manualSku,
@@ -260,6 +266,7 @@ export default function InboxTab({
           checkOutDate: activeBrand.archetype === 'ROOM_NIGHT' ? manualDateOut : '',
           timeSlot: activeBrand.archetype === 'ROOM_NIGHT' ? '' : manualSlot,
           guestsCount: manualGuests,
+          guestPhone: manualPhone || lead.phone || '',
           forceStaffConfirm: true
         })
       });
@@ -293,6 +300,28 @@ export default function InboxTab({
         await onReloadOverview(threadData.lead.lead_id);
       } else {
         setActionMsg(data.error || 'Không thể cập nhật booking');
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleSimulateDeposit(refCode) {
+    setSending(true);
+    setActionMsg('');
+    try {
+      const res = await fetch(apiUrl(`/api/bookings/${encodeURIComponent(refCode)}/simulate-deposit`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: salesPin })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setActionMsg(`💸 Đã nổ cọc VietQR cho #${refCode}!`);
+        await fetchThread(threadData.lead.lead_id);
+        await onReloadOverview(threadData.lead.lead_id);
+      } else {
+        setActionMsg(data.error || 'Không ghi nhận được cọc');
       }
     } finally {
       setSending(false);
@@ -493,6 +522,7 @@ export default function InboxTab({
                 }
                 const isCustomer = m.sender_role === 'customer';
                 const isStaff = m.sender_role === 'staff';
+                const vietQrUrl = m.tag && m.tag.startsWith('vietqr:') ? m.tag.slice('vietqr:'.length) : '';
                 return (
                   <div key={m.id} className={`flex flex-col ${isCustomer ? 'items-start' : 'items-end'}`}>
                     <div className="text-[10px] text-zinc-500 mb-0.5 px-1">
@@ -507,6 +537,11 @@ export default function InboxTab({
                             : 'bg-zinc-900 text-zinc-50'
                       }`}
                     >
+                      {vietQrUrl && (
+                        <div className="mb-2 rounded-lg bg-white p-2 inline-block">
+                          <img src={vietQrUrl} alt="VietQR" className="w-40 h-auto rounded" />
+                        </div>
+                      )}
                       {renderRichText(m.text)}
                     </div>
                     {btns.length > 0 && (
@@ -607,6 +642,10 @@ export default function InboxTab({
               </CardHeader>
               <CardContent className="p-4 pt-2 text-xs space-y-1.5">
                 <div className="flex justify-between py-1 border-b border-zinc-100">
+                  <span className="text-zinc-500">Số điện thoại</span>
+                  <span className="font-semibold text-zinc-950">{activeLead.phone || 'Chưa thu thập'}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-zinc-100">
                   <span className="text-zinc-500">Luồng tiếp cận</span>
                   <span className="font-medium text-zinc-900">{FLOW_LABELS[activeLead.flow_origin] || activeLead.flow_origin}</span>
                 </div>
@@ -673,10 +712,15 @@ export default function InboxTab({
                       max={10}
                       value={manualGuests}
                       onChange={(e) => setManualGuests(Number(e.target.value || 1))}
-                      className="h-8 text-xs w-24"
+                      className="h-8 text-xs w-16"
                     />
-                    <span className="text-zinc-500">khách</span>
-                    <Button type="submit" size="sm" className="ml-auto" disabled={sending}>
+                    <Input
+                      value={manualPhone}
+                      onChange={(e) => setManualPhone(e.target.value)}
+                      placeholder={activeLead.phone || 'SĐT khách'}
+                      className="h-8 text-xs flex-1"
+                    />
+                    <Button type="submit" size="sm" disabled={sending}>
                       Chốt đơn 1-1
                     </Button>
                   </div>
@@ -713,9 +757,28 @@ export default function InboxTab({
                           <span>Tổng tiền:</span>
                           <strong>{formatVnd(b.total_amount_vnd)}</strong>
                         </div>
+                        {b.deposit_status && b.deposit_status !== 'NONE' && (
+                          <div className="flex items-center justify-between pt-0.5">
+                            <span className="text-zinc-500">Cọc VietQR:</span>
+                            <Badge variant={b.deposit_status === 'DEPOSIT_PAID' ? 'success' : 'warning'}>
+                              {b.deposit_status === 'DEPOSIT_PAID'
+                                ? `Đã thu ${formatVnd(b.deposit_paid_vnd)}`
+                                : `Chờ cọc ${formatVnd(b.deposit_required_vnd)}`}
+                            </Badge>
+                          </div>
+                        )}
 
                         {!isCancelled && (
                           <div className="flex flex-wrap gap-1.5 pt-1">
+                            {b.deposit_status === 'AWAITING_DEPOSIT' && (
+                              <Button
+                                size="sm"
+                                className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                                onClick={() => handleSimulateDeposit(b.ref_code)}
+                              >
+                                💸 Nổ cọc VietQR (3s)
+                              </Button>
+                            )}
                             {b.status === 'PENDING_STAFF' && (
                               <Button size="sm" className="h-7 text-[11px]" onClick={() => handleBookingAction(b.ref_code, { action: 'approve' })}>
                                 <Check className="w-3 h-3" /> Duyệt chốt
@@ -788,7 +851,7 @@ export default function InboxTab({
                           <a href={apiUrl(`/voucher/${b.ref_code}`)} target="_blank" rel="noreferrer" className="text-zinc-600 hover:text-zinc-950 inline-flex items-center gap-1">
                             <ExternalLink className="w-3 h-3" /> Thẻ QR Khách
                           </a>
-                          <a href={apiUrl(`/track/${b.ref_code}`)} target="_blank" rel="noreferrer" className="text-zinc-600 hover:text-zinc-950 inline-flex items-center gap-1">
+                          <a href={apiUrl(`/track/${b.ref_code}?pin=${encodeURIComponent(salesPin)}`)} target="_blank" rel="noreferrer" className="text-zinc-600 hover:text-zinc-950 inline-flex items-center gap-1">
                             <ExternalLink className="w-3 h-3" /> Màn hình Lễ tân
                           </a>
                         </div>

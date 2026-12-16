@@ -1,4 +1,12 @@
-import { db, getBrandSettings, getDefaultBotBrandId, getNowVnTimestamp } from './db.js';
+import crypto from 'node:crypto';
+import {
+  db,
+  getBrandSettings,
+  getDefaultBotBrandId,
+  getNowVnTimestamp,
+  getRepSession,
+  normalizeRepId
+} from './db.js';
 import {
   addDaysIso,
   formatDateShortVi,
@@ -7,10 +15,10 @@ import {
   getSku,
   getTodayVnIso,
   getUpcomingFridayIso,
-  getUpcomingTuesdayIso,
   parseIsoDateUtc
 } from './catalogData.js';
 import {
+  buildVietQrInfo,
   cancelBooking,
   checkSkuAvailability,
   createBookingRecord,
@@ -18,13 +26,30 @@ import {
   rescheduleBooking
 } from './bookingEngine.js';
 import { buildNurtureCopy, consultBudgetAndIntent } from './aiService.js';
+import { broadcastEvent } from './realtimeBus.js';
 
 let telegramSender = null;
+let telegramPhotoSender = null;
 let opsNotifier = null;
 
-export function registerTelegramAdapters({ sendToUser, sendToOps }) {
+export function registerTelegramAdapters({ sendToUser, sendPhotoToUser, sendToOps }) {
   telegramSender = sendToUser;
+  telegramPhotoSender = sendPhotoToUser;
   opsNotifier = sendToOps;
+}
+
+export function scopedCb(brandId, data) {
+  const cleanAction = String(data || '').replace(/^cb:/, '');
+  return `cb@${brandId}:${cleanAction}`;
+}
+
+export function parseScopedCb(raw = '') {
+  const str = String(raw || '');
+  const m = str.match(/^cb@([^:]+):(.+)$/);
+  if (m) {
+    return { brandId: m[1], callbackData: `cb:${m[2]}` };
+  }
+  return { brandId: '', callbackData: str };
 }
 
 function logMessage(leadId, brandId, senderRole, text, buttons = [], tag = '') {
@@ -34,16 +59,47 @@ function logMessage(leadId, brandId, senderRole, text, buttons = [], tag = '') {
   `).run(leadId, brandId, senderRole, text, JSON.stringify(buttons), tag);
 }
 
-async function deliverToCustomer(lead, senderRole, text, buttons = [], tag = '') {
+function emitInboxUpdate(lead, eventKind = 'message', summary = '') {
+  if (!lead) return;
+  broadcastEvent(lead.rep_id || 'main', {
+    type: 'inbox_update',
+    eventKind,
+    leadId: lead.lead_id,
+    brandId: lead.brand_id,
+    fullName: lead.full_name,
+    isSimulated: lead.is_simulated,
+    chatMode: lead.chat_mode,
+    summary
+  });
+}
+
+async function deliverToCustomer(lead, senderRole, text, buttons = [], tag = '', options = {}) {
   logMessage(lead.lead_id, lead.brand_id, senderRole, text, buttons, tag);
+  emitInboxUpdate(lead, senderRole, text.slice(0, 110));
+
   if (telegramSender && lead.is_simulated === 0 && lead.platform === 'telegram') {
     try {
-      await telegramSender(lead.chat_id, text, buttons);
+      if (options.photoUrl && telegramPhotoSender) {
+        await telegramPhotoSender(lead.chat_id, options.photoUrl, text, buttons);
+      } else {
+        await telegramSender(lead.chat_id, text, buttons, options);
+      }
     } catch (err) {
       console.error('[Telegram Send Error]', err.message);
     }
   }
   return { senderRole, text, buttons, tag };
+}
+
+function notifySalesChannel(lead, payload) {
+  if (!opsNotifier || !lead) return;
+  const repSess = getRepSession(lead.rep_id || 'main');
+  const repChatId = repSess?.sales_telegram_chat_id || '';
+  opsNotifier({
+    ...payload,
+    repChatId,
+    lead
+  }).catch((e) => console.error('[Ops Alert Error]', e.message));
 }
 
 function getDraft(lead) {
@@ -54,7 +110,7 @@ function getDraft(lead) {
   }
 }
 
-function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botState, draftPatch, optedOut } = {}) {
+function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botState, draftPatch, optedOut, phone, fullName } = {}) {
   const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
   if (!lead) return null;
   const nextDraft = draftPatch ? { ...getDraft(lead), ...draftPatch } : getDraft(lead);
@@ -69,6 +125,8 @@ function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botStat
         bot_state = COALESCE(?, bot_state),
         draft_json = ?,
         opted_out = COALESCE(?, opted_out),
+        phone = COALESCE(NULLIF(?, ''), phone),
+        full_name = COALESCE(NULLIF(?, ''), full_name),
         last_active_at = ?
     WHERE lead_id = ?
   `).run(
@@ -79,6 +137,8 @@ function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botStat
     botState ?? null,
     JSON.stringify(nextDraft),
     optedOut ?? null,
+    phone ?? '',
+    fullName ?? '',
     now,
     leadId
   );
@@ -86,26 +146,43 @@ function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botStat
   return db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
 }
 
+function extractPhoneNumber(text = '') {
+  const cleaned = String(text).replace(/[.\-\s()]/g, '');
+  const m = cleaned.match(/(?:\+?84|0)(?:3|5|7|8|9|2)\d{7,9}/);
+  if (!m) return '';
+  let num = m[0];
+  if (num.startsWith('+84')) num = '0' + num.slice(3);
+  else if (num.startsWith('84') && num.length >= 10) num = '0' + num.slice(2);
+  return num;
+}
+
 export function resolveOrCreateLead({
   leadId = '',
   chatId = '',
   brandId = '',
+  repId = 'main',
   platform = 'telegram',
   isSimulated = 1,
   username = '',
   fullName = 'Khách hàng',
+  phone = '',
   startPayload = '',
   initialChatMode = 'BOT_AUTO'
 }) {
+  let cleanRep = normalizeRepId(repId);
   let clickRow = null;
+
   if (startPayload) {
     if (startPayload.startsWith('brand_')) {
-      const candidate = startPayload.replace(/^brand_/, '');
-      brandId = getBrand(candidate).id;
+      const rest = startPayload.replace(/^brand_/, '');
+      const [bPart, rPart] = rest.split('__');
+      brandId = getBrand(bPart).id;
+      if (rPart) cleanRep = normalizeRepId(rPart);
     } else {
       clickRow = db.prepare('SELECT * FROM utm_clicks WHERE click_id = ?').get(startPayload);
       if (clickRow) {
         brandId = clickRow.brand_id;
+        cleanRep = normalizeRepId(clickRow.rep_id || cleanRep);
         db.prepare('UPDATE utm_clicks SET clicks_count = clicks_count + 1 WHERE click_id = ?').run(clickRow.click_id);
         if (clickRow.flow_type === 'radar') {
           db.prepare("UPDATE radar_opportunities SET status = 'CONVERTED' WHERE click_id = ?").run(clickRow.click_id);
@@ -119,10 +196,13 @@ export function resolveOrCreateLead({
     existing = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
   } else if (!isSimulated && chatId) {
     if (brandId) {
-      existing = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(`tg_${brandId}_${chatId}`);
+      existing = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(`tg_${cleanRep}_${brandId}_${chatId}`);
+      if (!existing && cleanRep === 'main') {
+        existing = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(`tg_${brandId}_${chatId}`);
+      }
     } else {
       existing = db
-        .prepare('SELECT * FROM leads WHERE chat_id = ? AND is_simulated = 0 ORDER BY last_active_at DESC LIMIT 1')
+        .prepare('SELECT * FROM leads WHERE chat_id = ? AND is_simulated = 0 ORDER BY last_active_at DESC, rowid DESC LIMIT 1')
         .get(String(chatId));
     }
   }
@@ -133,9 +213,10 @@ export function resolveOrCreateLead({
       UPDATE leads
       SET last_active_at = ?,
           full_name = COALESCE(NULLIF(?, ''), full_name),
-          username = COALESCE(NULLIF(?, ''), username)
+          username = COALESCE(NULLIF(?, ''), username),
+          phone = COALESCE(NULLIF(?, ''), phone)
       WHERE lead_id = ?
-    `).run(now, fullName === 'Khách hàng' ? '' : fullName, username, existing.lead_id);
+    `).run(now, fullName === 'Khách hàng' ? '' : fullName, username, phone, existing.lead_id);
     return {
       lead: db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(existing.lead_id),
       clickRow,
@@ -143,9 +224,13 @@ export function resolveOrCreateLead({
     };
   }
 
-  const finalBrandId = brandId ? getBrand(brandId).id : getDefaultBotBrandId();
-  const finalChatId = String(chatId || `sim_${Date.now()}`);
-  const finalLeadId = leadId || (isSimulated ? `sim_${finalBrandId}_${Date.now()}` : `tg_${finalBrandId}_${finalChatId}`);
+  const finalBrandId = brandId ? getBrand(brandId).id : getDefaultBotBrandId(cleanRep);
+  const finalChatId = String(chatId || `sim_${crypto.randomBytes(4).toString('hex')}`);
+  const finalLeadId =
+    leadId ||
+    (isSimulated
+      ? `sim_${cleanRep}_${finalBrandId}_${crypto.randomBytes(4).toString('hex')}`
+      : `tg_${cleanRep}_${finalBrandId}_${finalChatId}`);
   const finalPlatform = isSimulated ? (platform || clickRow?.platform || 'telegram') : 'telegram';
   const now = getNowVnTimestamp();
 
@@ -156,25 +241,25 @@ export function resolveOrCreateLead({
       const ctx = JSON.parse(clickRow.intent_context_json);
       if (ctx.matchedSku) initialDraft.skuCode = ctx.matchedSku;
       if (ctx.guestsHint) initialDraft.guestsCount = ctx.guestsHint;
-    } catch {
-      // ignore malformed context JSON
-    }
+    } catch {}
   }
 
   db.prepare(`
     INSERT INTO leads (
-      lead_id, chat_id, brand_id, platform, is_simulated, username, full_name,
+      lead_id, rep_id, chat_id, brand_id, platform, is_simulated, username, full_name, phone,
       first_click_id, flow_origin, utm_source, utm_medium, utm_campaign, utm_content,
       chat_mode, stage, lead_score, bot_state, draft_json, last_active_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW', 40, 'IDLE', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW', 40, 'IDLE', ?, ?)
   `).run(
     finalLeadId,
+    cleanRep,
     finalChatId,
     finalBrandId,
     finalPlatform,
     isSimulated ? 1 : 0,
     username,
     fullName,
+    phone,
     clickRow?.click_id || '',
     clickRow?.flow_type || 'inbound',
     clickRow?.utm_source || (isSimulated ? 'simulator' : 'telegram_direct'),
@@ -186,37 +271,39 @@ export function resolveOrCreateLead({
     now
   );
 
-  return {
-    lead: db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(finalLeadId),
-    clickRow,
-    isNew: true
-  };
+  const created = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(finalLeadId);
+  emitInboxUpdate(created, 'new_lead', `Khách mới: ${created.full_name}`);
+  return { lead: created, clickRow, isNew: true };
 }
 
 function buildBrandWelcomeMenu(brand) {
   let buttons = [];
   if (brand.id === 'still_saigon') {
     buttons = [
-      { label: '💰 Ngân sách dưới 1,5tr/đêm', data: 'cb:budget:low' },
-      { label: '💼 1,5tr – 2,5tr/đêm (Deluxe / Suite)', data: 'cb:budget:mid' },
-      { label: '✨ Family & Romantic (2,9tr–3,2tr)', data: 'cb:budget:high' },
-      { label: '📋 Xem cả 5 hạng phòng', data: 'cb:list_skus' },
-      { label: '👩‍💼 Chat 1-1 với Lễ tân', data: 'cb:handoff' }
+      { label: '💰 Ngân sách dưới 1,5tr/đêm', data: scopedCb(brand.id, 'budget:low') },
+      { label: '💼 1,5tr – 2,5tr/đêm (Deluxe / Suite)', data: scopedCb(brand.id, 'budget:mid') },
+      { label: '✨ Family & Romantic (2,9tr–3,2tr)', data: scopedCb(brand.id, 'budget:high') },
+      { label: '📋 Xem cả 5 hạng phòng', data: scopedCb(brand.id, 'list_skus') },
+      { label: '👩‍💼 Chat 1-1 với Lễ tân', data: scopedCb(brand.id, 'handoff') }
     ];
   } else {
     buttons = [
-      ...brand.skus.filter((s) => !s.isAddon).slice(0, 5).map((s) => ({
-        label: `${s.code} • ${s.name} (${formatVnd(s.price)})`.slice(0, 58),
-        data: `cb:pick_sku:${s.code}`
-      })),
-      { label: '👩‍💼 Chat 1-1 với Chuyên viên', data: 'cb:handoff' }
+      ...brand.skus
+        .filter((s) => !s.isAddon)
+        .slice(0, 5)
+        .map((s) => ({
+          label: `${s.code} • ${s.name} (${formatVnd(s.price)})`.slice(0, 58),
+          data: scopedCb(brand.id, `pick_sku:${s.code}`)
+        })),
+      { label: '👩‍💼 Chat 1-1 với Chuyên viên', data: scopedCb(brand.id, 'handoff') }
     ];
   }
 
   const text =
     `Xin chào 👋 Chào mừng anh/chị đến với **${brand.name}** (${brand.industry}).\n` +
+    `📍 ${brand.address || brand.location} • ☎️ ${brand.hotline || '1900 8868'}\n` +
     `📌 ${brand.policies}\n\n` +
-    `Anh/chị có thể chọn nhanh nhu cầu bên dưới hoặc nhắn trực tiếp **ngân sách / số khách / ngày dự kiến** để em tư vấn & kiểm tra lịch trống thực tế:`;
+    `Anh/chị chọn nhanh nhu cầu bên dưới hoặc nhắn trực tiếp **ngân sách / số khách / ngày dự kiến** để em tư vấn & kiểm tra lịch trống thực tế:`;
 
   return { text, buttons };
 }
@@ -227,7 +314,7 @@ async function sendDatePrompt(lead, brand, sku) {
   const dayAfter = addDaysIso(today, 2);
   const friday = getUpcomingFridayIso(today);
   const sunday = addDaysIso(friday, 2);
-  const tuesday = getUpcomingTuesdayIso(today);
+  const tuesday = addDaysIso(friday, 4);
   const thursday = addDaysIso(tuesday, 2);
 
   if (brand.archetype === 'ROOM_NIGHT' && !sku.isAddon) {
@@ -237,19 +324,19 @@ async function sendDatePrompt(lead, brand, sku) {
       ? [
           {
             label: `🗓️ Cuối tuần ${formatDateShortVi(friday)} (${nightsFixed + 1}N${nightsFixed}Đ)`,
-            data: `cb:date:${friday}:${addDaysIso(friday, nightsFixed)}`
+            data: scopedCb(brand.id, `date:${friday}:${addDaysIso(friday, nightsFixed)}`)
           },
           {
             label: `🗓️ Tuần tới ${formatDateShortVi(tuesday)} (${nightsFixed + 1}N${nightsFixed}Đ)`,
-            data: `cb:date:${tuesday}:${addDaysIso(tuesday, nightsFixed)}`
+            data: scopedCb(brand.id, `date:${tuesday}:${addDaysIso(tuesday, nightsFixed)}`)
           },
-          { label: '↩️ Đổi hạng khác', data: 'cb:list_skus' }
+          { label: '↩️ Đổi hạng khác', data: scopedCb(brand.id, 'list_skus') }
         ]
       : [
-          { label: `🌙 Đêm nay (${formatDateShortVi(today)} → ${formatDateShortVi(tomorrow)})`, data: `cb:date:${today}:${tomorrow}` },
-          { label: `🔥 Cuối tuần T6–CN (${formatDateShortVi(friday)} → ${formatDateShortVi(sunday)})${surchargeNote}`, data: `cb:date:${friday}:${sunday}` },
-          { label: `💼 Ngày thường T3–T5 (${formatDateShortVi(tuesday)} → ${formatDateShortVi(thursday)})`, data: `cb:date:${tuesday}:${thursday}` },
-          { label: '↩️ Đổi hạng khác', data: 'cb:list_skus' }
+          { label: `🌙 Đêm nay (${formatDateShortVi(today)} → ${formatDateShortVi(tomorrow)})`, data: scopedCb(brand.id, `date:${today}:${tomorrow}`) },
+          { label: `🔥 Cuối tuần T6–CN (${formatDateShortVi(friday)} → ${formatDateShortVi(sunday)})${surchargeNote}`, data: scopedCb(brand.id, `date:${friday}:${sunday}`) },
+          { label: `💼 Ngày thường (${formatDateShortVi(tuesday)} → ${formatDateShortVi(thursday)})`, data: scopedCb(brand.id, `date:${tuesday}:${thursday}`) },
+          { label: '↩️ Đổi hạng khác', data: scopedCb(brand.id, 'list_skus') }
         ];
 
     const updated = updateLead(lead.lead_id, {
@@ -261,23 +348,22 @@ async function sendDatePrompt(lead, brand, sku) {
       updated,
       'bot',
       `Anh/chị đang xem **${sku.code} — ${sku.name}** (${formatVnd(sku.price)} / ${sku.unit}).\n` +
-        `${sku.desc || ''}\nVui lòng chọn **ngày nhận – trả phòng** (hoặc nhắn ngày dạng DD/MM - DD/MM):`,
+        `${sku.desc || ''}\nVui lòng chọn **ngày nhận – trả phòng** (hoặc nhắn tự nhiên như "cuối tuần này", "20-22/12"):`,
       buttons,
       'ask_dates'
     );
   }
 
-  // TIME_SLOT or VIEWING_APPOINTMENT
   const updated = updateLead(lead.lead_id, {
     botState: 'AWAIT_DATE',
     leadScore: Math.max(lead.lead_score, 50),
     draftPatch: { skuCode: sku.code }
   });
   const buttons = [
-    { label: `📅 Hôm nay (${formatDateShortVi(today)})`, data: `cb:date_slot:${today}` },
-    { label: `📅 Ngày mai (${formatDateShortVi(tomorrow)})`, data: `cb:date_slot:${tomorrow}` },
-    { label: `📅 Ngày kia (${formatDateShortVi(dayAfter)})`, data: `cb:date_slot:${dayAfter}` },
-    { label: `📅 Thứ 6 (${formatDateShortVi(friday)})`, data: `cb:date_slot:${friday}` }
+    { label: `📅 Hôm nay (${formatDateShortVi(today)})`, data: scopedCb(brand.id, `date_slot:${today}`) },
+    { label: `📅 Ngày mai (${formatDateShortVi(tomorrow)})`, data: scopedCb(brand.id, `date_slot:${tomorrow}`) },
+    { label: `📅 Ngày kia (${formatDateShortVi(dayAfter)})`, data: scopedCb(brand.id, `date_slot:${dayAfter}`) },
+    { label: `📅 Thứ 6 (${formatDateShortVi(friday)})`, data: scopedCb(brand.id, `date_slot:${friday}`) }
   ];
   return deliverToCustomer(
     updated,
@@ -296,15 +382,20 @@ async function sendSlotPrompt(lead, brand, sku, checkInDate) {
       skuCode: sku.code,
       checkInDate,
       timeSlot: slot,
-      guestsCount: 1
+      guestsCount: 1,
+      repId: lead.rep_id
     });
-    const statusTag = check.available ? `còn ${check.remaining}` : 'HẾT CHỖ';
+    const statusTag = check.available
+      ? `còn ${check.remaining}`
+      : check.reason === 'PAST_SLOT'
+        ? 'Đã qua giờ'
+        : 'HẾT CHỖ';
     return {
       label: `⏰ ${slot} (${statusTag})`,
-      data: `cb:slot:${slot}`
+      data: scopedCb(brand.id, `slot:${slot}`)
     };
   });
-  buttons.push({ label: '↩️ Chọn ngày khác', data: `cb:pick_sku:${sku.code}` });
+  buttons.push({ label: '↩️ Chọn ngày khác', data: scopedCb(brand.id, `pick_sku:${sku.code}`) });
 
   const updated = updateLead(lead.lead_id, {
     botState: 'AWAIT_SLOT',
@@ -313,28 +404,31 @@ async function sendSlotPrompt(lead, brand, sku, checkInDate) {
   return deliverToCustomer(
     updated,
     'bot',
-    `Ngày **${formatDateShortVi(checkInDate)}** cho **${sku.code} — ${sku.name}** đang có các khung giờ sau. Anh/chị chọn giờ phù hợp nhé:`,
+    `Ngày **${formatDateShortVi(checkInDate)}** cho **${sku.code} — ${sku.name}** có các khung giờ sau. Anh/chị chọn giờ phù hợp nhé:`,
     buttons,
     'ask_slot'
   );
 }
 
-async function sendAvailabilityQuote(lead, brand, sku, avail, baseUrl) {
+async function sendAvailabilityQuote(lead, brand, sku, avail) {
   if (!avail.available) {
     const altButtons = (avail.alternatives || []).slice(0, 3).map((alt) => ({
-      label: `🔄 Đổi sang ${alt.code} (${formatVnd(alt.totalAmountVnd)}, còn ${alt.remaining})`.slice(0, 58),
-      data: `cb:pick_sku:${alt.code}`
+      label: `🔄 ${alt.code} • ${alt.name} (${formatVnd(alt.totalAmountVnd)})`.slice(0, 58),
+      data: scopedCb(brand.id, `pick_sku:${alt.code}`)
     }));
     if (Array.isArray(avail.availableSlots) && avail.availableSlots.length > 0) {
       for (const s of avail.availableSlots.slice(0, 3)) {
-        altButtons.unshift({ label: `⏰ Đổi sang ${s.slot} (còn ${s.remaining})`, data: `cb:slot:${s.slot}` });
+        altButtons.unshift({ label: `⏰ Đổi sang ${s.slot} (còn ${s.remaining})`, data: scopedCb(brand.id, `slot:${s.slot}`) });
       }
     }
-    altButtons.push({ label: '👩‍💼 Nhờ nhân viên hỗ trợ', data: 'cb:handoff' });
+    altButtons.push({ label: '👩‍💼 Nhờ nhân viên hỗ trợ', data: scopedCb(brand.id, 'handoff') });
 
-    const reasonText = avail.capacityExceeded
-      ? `Hạng **${sku.code} — ${sku.name}** chỉ nhận tối đa **${avail.maxGuests} khách** (anh/chị đang chọn ${avail.guestsCount} khách).`
-      : `Rất tiếc, **${sku.code} — ${sku.name}** vào lịch **${formatScheduleLabel(avail)}** đã **HẾT CHỖ** trong kho nội bộ.`;
+    let reasonText = `Rất tiếc, **${sku.code} — ${sku.name}** vào lịch **${formatScheduleLabel(avail)}** đã **HẾT CHỖ** trong kho nội bộ.`;
+    if (avail.reason === 'PAST_DATE' || avail.reason === 'PAST_SLOT') {
+      reasonText = `⚠️ Thời gian **${formatScheduleLabel(avail)}** đã qua — vui lòng chọn ngày hoặc khung giờ từ hôm nay trở đi ạ.`;
+    } else if (avail.capacityExceeded) {
+      reasonText = `Hạng **${sku.code} — ${sku.name}** chỉ nhận tối đa **${avail.maxGuests} khách** (anh/chị đang chọn ${avail.guestsCount} khách).`;
+    }
 
     const updated = updateLead(lead.lead_id, {
       stage: 'HESITATING',
@@ -344,18 +438,26 @@ async function sendAvailabilityQuote(lead, brand, sku, avail, baseUrl) {
     return deliverToCustomer(
       updated,
       'bot',
-      `⚠️ ${reasonText}\n\nEm vừa lọc ngay các lựa chọn **còn trống thực tế** cho cùng lịch này — anh/chị chọn 1 chạm bên dưới nhé:`,
+      `${reasonText}\n\nAnh/chị chọn nhanh gợi ý thay thế bên dưới hoặc đổi ngày khác nhé:`,
       altButtons,
       'sold_out_alternative'
     );
   }
 
-  const settings = getBrandSettings(brand.id);
+  const settings = getBrandSettings(brand.id, lead.rep_id);
   const isManualApproval = settings.confirm_mode === 'STAFF_APPROVAL';
   const scheduleStr = formatScheduleLabel(avail);
   const surchargeLine = avail.weekendSurchargeVnd > 0
     ? `\n• Phụ thu cuối tuần (+15% × ${avail.weekendNights} đêm T6/T7): **+${formatVnd(avail.weekendSurchargeVnd)}**`
     : '';
+
+  let depositLine = '';
+  if (settings.require_deposit === 1) {
+    const depAmount = settings.deposit_fixed_vnd > 0
+      ? settings.deposit_fixed_vnd
+      : Math.round((avail.totalAmountVnd * (settings.deposit_percent || 30)) / 100);
+    depositLine = `\n• Đặt cọc giữ chỗ VietQR: **${formatVnd(depAmount)}**`;
+  }
 
   const confirmNote = isManualApproval
     ? `\nℹ️ Ngành này đang bật chế độ **Chờ nhân viên duyệt lịch 1-1** — phiếu sẽ tạo ở trạng thái PENDING trước khi xác nhận.`
@@ -373,15 +475,120 @@ async function sendAvailabilityQuote(lead, brand, sku, avail, baseUrl) {
     `• Thời gian: **${scheduleStr}**${avail.archetype === 'ROOM_NIGHT' ? ` (${avail.nightsOrUnits} đêm)` : ''}\n` +
     `• Số khách: **${avail.guestsCount} khách**\n` +
     `• Giá niêm yết: **${formatVnd(avail.baseTotalVnd)}**${surchargeLine}\n` +
-    `• **TỔNG CỘNG: ${formatVnd(avail.totalAmountVnd)}**${confirmNote}`;
+    `• **TỔNG CỘNG: ${formatVnd(avail.totalAmountVnd)}**${depositLine}${confirmNote}`;
 
   const buttons = [
-    { label: `✅ Xác nhận ${brand.actionLabel}`, data: 'cb:confirm_booking' },
-    { label: '📅 Đổi ngày / khung giờ', data: `cb:pick_sku:${avail.skuCode}` },
-    { label: '👩‍💼 Hỏi thêm Nhân viên 1-1', data: 'cb:handoff' }
+    { label: `✅ Xác nhận ${brand.actionLabel}`, data: scopedCb(brand.id, 'confirm_booking') },
+    { label: '📅 Đổi ngày / khung giờ', data: scopedCb(brand.id, `pick_sku:${avail.skuCode}`) },
+    { label: '👩‍💼 Hỏi thêm Nhân viên 1-1', data: scopedCb(brand.id, 'handoff') }
   ];
 
   return deliverToCustomer(updated, 'bot', text, buttons, 'availability_quote');
+}
+
+async function promptForPhoneNumber(lead, brand) {
+  const updated = updateLead(lead.lead_id, { botState: 'AWAIT_CONTACT' });
+  if (lead.is_simulated === 0 && lead.platform === 'telegram') {
+    return deliverToCustomer(
+      updated,
+      'bot',
+      `📱 Để **${brand.shortName}** gửi mã xác nhận QR và lễ tân liên hệ khi cần, anh/chị vui lòng bấm nút **Chia sẻ SĐT Telegram** bên dưới (hoặc gõ số điện thoại 09xx...):`,
+      [],
+      'ask_phone',
+      { requestContact: true }
+    );
+  }
+  return deliverToCustomer(
+    updated,
+    'bot',
+    `📱 Để hoàn tất giữ chỗ tại **${brand.shortName}**, vui lòng nhập **Số điện thoại liên hệ** của anh/chị (VD: 0909 888 686) hoặc bấm nhanh nút dưới:`,
+    [{ label: '📱 Dùng SĐT nhanh 0909 888 686', data: scopedCb(brand.id, 'quick_phone:0909888686') }],
+    'ask_phone'
+  );
+}
+
+async function executeConfirmBooking(lead, brand, baseUrl) {
+  const draft = getDraft(lead);
+  const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
+  const checkInDate = draft.checkInDate || getTodayVnIso();
+  const checkOutDate = draft.checkOutDate || (brand.archetype === 'ROOM_NIGHT' ? addDaysIso(checkInDate, 1) : '');
+
+  const result = createBookingRecord({
+    brandId: brand.id,
+    leadId: lead.lead_id,
+    skuCode: sku.code,
+    checkInDate,
+    checkOutDate,
+    timeSlot: draft.timeSlot || '',
+    guestsCount: draft.guestsCount || 2,
+    guestPhone: lead.phone || '',
+    repId: lead.rep_id
+  });
+
+  if (!result.ok) {
+    return sendAvailabilityQuote(lead, brand, sku, result.availability);
+  }
+
+  const booking = result.booking;
+  const latestLead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(lead.lead_id);
+  const voucherUrl = `${baseUrl}/voucher/${booking.ref_code}`;
+  const trackUrl = `${baseUrl}/track/${booking.ref_code}`;
+
+  if (!result.deduplicated) {
+    notifySalesChannel(latestLead, {
+      eventType: 'NEW_BOOKING',
+      brand,
+      booking,
+      voucherUrl,
+      trackUrl
+    });
+  }
+
+  const buttons = [
+    { label: '📅 Dời lịch', data: scopedCb(brand.id, `resched:${booking.ref_code}`) },
+    { label: '❌ Huỷ đặt chỗ', data: scopedCb(brand.id, `cancel:${booking.ref_code}`) },
+    { label: '👩‍💼 Gặp nhân viên 1-1', data: scopedCb(brand.id, 'handoff') }
+  ];
+
+  const mainText = booking.status === 'CONFIRMED'
+    ? `🎉 **XÁC NHẬN ĐẶT CHỖ #${booking.ref_code}**\n` +
+      `• Trạng thái: **CONFIRMED** (Kho nội bộ đã trừ tồn thực tế)\n` +
+      `• Khách: **${booking.guest_name}** (${booking.guest_phone || 'Chưa có SĐT'})\n` +
+      `• Dịch vụ: **${booking.sku_code} — ${booking.sku_name}**\n` +
+      `• Thời gian: **${formatScheduleLabel(booking)}**\n` +
+      `• Tổng tiền: **${formatVnd(booking.total_amount_vnd)}**\n` +
+      `• Nguồn UTM ghi nhận: \`${booking.utm_source} / ${booking.utm_campaign}\`\n` +
+      `🎫 Thẻ xác nhận QR: ${voucherUrl}`
+    : `⏳ **ĐÃ TẠO PHIẾU YÊU CẦU #${booking.ref_code} (CHỜ NHÂN VIÊN XÁC NHẬN)**\n` +
+      `• Trạng thái: **PENDING_STAFF** (Chưa chốt cứng cho tới khi chuyên viên duyệt lịch)\n` +
+      `• Khách: **${booking.guest_name}** (${booking.guest_phone || 'Chưa có SĐT'})\n` +
+      `• Dịch vụ: **${booking.sku_code} — ${booking.sku_name}**\n` +
+      `• Lịch đề xuất: **${formatScheduleLabel(booking)}**\n` +
+      `• Giá trị: **${formatVnd(booking.total_amount_vnd)}**\n` +
+      `🔗 Theo dõi phiếu: ${voucherUrl}`;
+
+  await deliverToCustomer(latestLead, 'bot', mainText, buttons, 'booking_confirmed', { removeKeyboard: true });
+
+  // Send dynamic VietQR deposit instruction if enabled for this brand
+  if (booking.deposit_status === 'AWAITING_DEPOSIT' && result.vietQr) {
+    const vqr = result.vietQr;
+    const qrCaption =
+      `💳 **ĐẶT CỌC VIETQR ĐỂ GIỮ CỨNG ĐƠN #${booking.ref_code} (Hạn 15 phút)**\n` +
+      `• Ngân hàng: **${vqr.bankName}** — STK: \`${vqr.bankAccount}\`\n` +
+      `• Chủ TK: **${vqr.bankHolder}**\n` +
+      `• Số tiền cọc: **${formatVnd(vqr.amountVnd)}**\n` +
+      `• Nội dung CK: \`${vqr.transferCode}\`\n` +
+      `⚡ Tiền vào tài khoản sẽ tự động khớp webhook và báo về ngay trong 3 giây!`;
+    await deliverToCustomer(
+      latestLead,
+      'bot',
+      qrCaption,
+      [{ label: '💳 Tôi đã chuyển khoản cọc', data: scopedCb(brand.id, `paid_check:${booking.ref_code}`) }],
+      `vietqr:${vqr.qrImageUrl}`,
+      { photoUrl: vqr.qrImageUrl }
+    );
+  }
+  return { booking };
 }
 
 function buildRescheduleOptions(brand, booking) {
@@ -393,42 +600,110 @@ function buildRescheduleOptions(brand, booking) {
     const d2 = addDaysIso(baseDate, 5);
     const d3 = getUpcomingFridayIso(addDaysIso(today, 3));
     return [
-      { label: `📅 Dời sang ${formatDateShortVi(d1)} (${nights} đêm)`, data: `cb:resched_apply:${booking.ref_code}:${d1}:${nights}` },
-      { label: `📅 Dời sang ${formatDateShortVi(d2)} (${nights} đêm)`, data: `cb:resched_apply:${booking.ref_code}:${d2}:${nights}` },
-      { label: `📅 Dời sang cuối tuần ${formatDateShortVi(d3)} (${nights} đêm)`, data: `cb:resched_apply:${booking.ref_code}:${d3}:${nights}` }
+      { label: `📅 Dời sang ${formatDateShortVi(d1)} (${nights} đêm)`, data: scopedCb(brand.id, `ra:${booking.ref_code}:${d1}:${nights}`) },
+      { label: `📅 Dời sang ${formatDateShortVi(d2)} (${nights} đêm)`, data: scopedCb(brand.id, `ra:${booking.ref_code}:${d2}:${nights}`) },
+      { label: `📅 Dời sang cuối tuần ${formatDateShortVi(d3)} (${nights} đêm)`, data: scopedCb(brand.id, `ra:${booking.ref_code}:${d3}:${nights}`) }
     ];
   }
 
   const nextDay = addDaysIso(baseDate, 1);
   const slots = brand.slots || ['10:00', '14:00', '16:00'];
   return [
-    { label: `⏰ Cùng ngày • ${slots[slots.length - 1]}`, data: `cb:resched_apply:${booking.ref_code}:${baseDate}:${slots[slots.length - 1]}` },
-    { label: `📅 Ngày mai ${formatDateShortVi(nextDay)} • ${slots[0]}`, data: `cb:resched_apply:${booking.ref_code}:${nextDay}:${slots[0]}` },
-    { label: `📅 Ngày mai ${formatDateShortVi(nextDay)} • ${slots[1] || slots[0]}`, data: `cb:resched_apply:${booking.ref_code}:${nextDay}:${slots[1] || slots[0]}` }
+    { label: `⏰ Ngày mai ${formatDateShortVi(nextDay)} • ${slots[0]}`, data: scopedCb(brand.id, `ra:${booking.ref_code}:${nextDay}:${slots[0]}`) },
+    { label: `⏰ Ngày mai ${formatDateShortVi(nextDay)} • ${slots[1] || slots[0]}`, data: scopedCb(brand.id, `ra:${booking.ref_code}:${nextDay}:${slots[1] || slots[0]}`) },
+    { label: `⏰ Sau 2 ngày ${formatDateShortVi(addDaysIso(baseDate, 2))} • ${slots[0]}`, data: scopedCb(brand.id, `ra:${booking.ref_code}:${addDaysIso(baseDate, 2)}:${slots[0]}`) }
   ];
 }
 
-function tryParseUserDateRange(text) {
-  const isoMatches = String(text || '').match(/20\d{2}-\d{2}-\d{2}/g);
+export function tryParseUserDateRange(text = '') {
+  const raw = String(text || '').trim();
+  const lower = raw.toLowerCase();
+  const today = getTodayVnIso();
+  const todayYear = Number(today.slice(0, 4));
+
+  // Extract optional time hint (e.g., 18h, 18:00, 7h tối)
+  let timeHint = '';
+  const timeMatch = lower.match(/\b(\d{1,2})\s*(?:h|:|giờ)\s*(\d{2})?\s*(tối|chiều|sáng|trưa)?\b/);
+  if (timeMatch) {
+    let hr = Number(timeMatch[1]);
+    const min = timeMatch[2] ? String(Number(timeMatch[2])).padStart(2, '0') : '00';
+    const period = timeMatch[3] || '';
+    if ((period === 'tối' || period === 'chiều') && hr < 12) hr += 12;
+    if (hr >= 0 && hr <= 23) timeHint = `${String(hr).padStart(2, '0')}:${min}`;
+  }
+
+  // 1. ISO dates: 2026-12-20
+  const isoMatches = raw.match(/20\d{2}-\d{2}-\d{2}/g);
   if (isoMatches && isoMatches.length >= 1) {
     const start = parseIsoDateUtc(isoMatches[0]) ? isoMatches[0] : null;
     const end = isoMatches[1] && parseIsoDateUtc(isoMatches[1]) ? isoMatches[1] : null;
-    if (start) return { checkInDate: start, checkOutDate: end || addDaysIso(start, 1) };
+    if (start) return { checkInDate: start, checkOutDate: end || addDaysIso(start, 1), timeHint };
   }
-  const dmMatches = [...String(text || '').matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?\b/g)];
+
+  // 2. Range shorthand: "20-22/12" or "20 - 22/12/2026"
+  const rangeSlash = raw.match(/\b(\d{1,2})\s*[-–]\s*(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?\b/);
+  if (rangeSlash) {
+    const d1 = Number(rangeSlash[1]);
+    const d2 = Number(rangeSlash[2]);
+    const mo = Number(rangeSlash[3]);
+    let yr = rangeSlash[4] ? Number(rangeSlash[4]) : todayYear;
+    let startIso = `${yr}-${String(mo).padStart(2, '0')}-${String(d1).padStart(2, '0')}`;
+    if (!rangeSlash[4] && parseIsoDateUtc(startIso) && startIso < today) {
+      yr += 1;
+      startIso = `${yr}-${String(mo).padStart(2, '0')}-${String(d1).padStart(2, '0')}`;
+    }
+    const endIso = `${yr}-${String(mo).padStart(2, '0')}-${String(d2).padStart(2, '0')}`;
+    if (parseIsoDateUtc(startIso) && parseIsoDateUtc(endIso) && endIso > startIso) {
+      return { checkInDate: startIso, checkOutDate: endIso, timeHint };
+    }
+  }
+
+  // 3. DD/MM or DD-MM
+  const dmMatches = [...raw.matchAll(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](20\d{2}))?\b/g)];
   if (dmMatches.length >= 1) {
-    const todayYear = Number(getTodayVnIso().slice(0, 4));
-    const toIso = (m) => {
+    const toIso = (m, minDate = today) => {
       const d = String(Number(m[1])).padStart(2, '0');
       const mo = String(Number(m[2])).padStart(2, '0');
-      const y = m[3] ? Number(m[3]) : todayYear;
-      const iso = `${y}-${mo}-${d}`;
+      let y = m[3] ? Number(m[3]) : todayYear;
+      let iso = `${y}-${mo}-${d}`;
+      if (!m[3] && parseIsoDateUtc(iso) && iso < minDate) {
+        y += 1;
+        iso = `${y}-${mo}-${d}`;
+      }
       return parseIsoDateUtc(iso) ? iso : null;
     };
-    const start = toIso(dmMatches[0]);
-    const end = dmMatches[1] ? toIso(dmMatches[1]) : null;
-    if (start) return { checkInDate: start, checkOutDate: end || addDaysIso(start, 1) };
+    const start = toIso(dmMatches[0], today);
+    const end = dmMatches[1] ? toIso(dmMatches[1], start || today) : null;
+    if (start) return { checkInDate: start, checkOutDate: end || addDaysIso(start, 1), timeHint };
   }
+
+  // 4. Natural Vietnamese relative dates
+  if (/(hôm nay|đêm nay|chiều nay|tối nay)/.test(lower)) {
+    return { checkInDate: today, checkOutDate: addDaysIso(today, 1), timeHint };
+  }
+  if (/(ngày mai|tối mai|chiều mai|sáng mai|\bmai\b)/.test(lower)) {
+    const d = addDaysIso(today, 1);
+    return { checkInDate: d, checkOutDate: addDaysIso(d, 1), timeHint };
+  }
+  if (/(ngày kia|ngày mốt)/.test(lower)) {
+    const d = addDaysIso(today, 2);
+    return { checkInDate: d, checkOutDate: addDaysIso(d, 1), timeHint };
+  }
+  if (/(cuối tuần|weekend)/.test(lower)) {
+    const fri = getUpcomingFridayIso(today);
+    return { checkInDate: fri, checkOutDate: addDaysIso(fri, 2), timeHint };
+  }
+  const thuMatch = lower.match(/\b(?:thứ|thu|t)\s*([2-7])\b|chủ nhật|\bcn\b/);
+  if (thuMatch) {
+    const targetDow = thuMatch[1] ? (Number(thuMatch[1]) - 1) : 0; // t2=1 .. t7=6, cn=0
+    const dt = parseIsoDateUtc(today);
+    const curDow = dt.getUTCDay();
+    let delta = (targetDow - curDow + 7) % 7;
+    if (delta === 0 && /tuần sau|tới/.test(lower)) delta = 7;
+    const d = addDaysIso(today, delta);
+    return { checkInDate: d, checkOutDate: addDaysIso(d, 1), timeHint };
+  }
+
   return null;
 }
 
@@ -436,14 +711,21 @@ export async function handleCustomerAction({
   leadId = '',
   chatId = '',
   brandId = '',
+  repId = 'main',
   platform = 'telegram',
   isSimulated = 1,
   username = '',
   fullName = 'Khách hàng',
+  phone = '',
   text = '',
   callbackData = '',
+  mediaNotice = '',
   baseUrl = 'http://localhost:3456'
 }) {
+  const parsedCb = parseScopedCb(callbackData);
+  const effectiveBrandId = parsedCb.brandId || brandId;
+  const cleanCb = parsedCb.callbackData;
+
   let startPayload = '';
   if (text && text.trim().startsWith('/start')) {
     startPayload = text.trim().split(/\s+/)[1] || '';
@@ -452,20 +734,26 @@ export async function handleCustomerAction({
   const resolved = resolveOrCreateLead({
     leadId,
     chatId,
-    brandId,
+    brandId: effectiveBrandId,
+    repId,
     platform,
     isSimulated,
     username,
     fullName,
+    phone,
     startPayload
   });
   let lead = resolved.lead;
   const brand = getBrand(lead.brand_id);
 
   // 1. /start or restart command
-  if ((text && text.trim().startsWith('/start')) || callbackData === 'cb:restart') {
+  if ((text && text.trim().startsWith('/start')) || cleanCb === 'cb:restart') {
     if (text) logMessage(lead.lead_id, lead.brand_id, 'customer', text, [], 'start_cmd');
-    lead = updateLead(lead.lead_id, { optedOut: 0, chatMode: lead.chat_mode === 'STAFF_1ON1' ? 'STAFF_1ON1' : 'BOT_AUTO' });
+    lead = updateLead(lead.lead_id, {
+      optedOut: 0,
+      chatMode: lead.chat_mode === 'STAFF_1ON1' ? 'STAFF_1ON1' : 'BOT_AUTO'
+    });
+    emitInboxUpdate(lead, 'start', `Khách bắt đầu /start (${brand.shortName})`);
 
     if (lead.chat_mode === 'STAFF_1ON1') {
       return deliverToCustomer(
@@ -477,14 +765,11 @@ export async function handleCustomerAction({
       );
     }
 
-    // Luồng 2: Radar deep-link carries context!
     if (resolved.clickRow?.flow_type === 'radar' && resolved.clickRow.intent_context_json) {
       let ctx = {};
       try {
         ctx = JSON.parse(resolved.clickRow.intent_context_json);
-      } catch {
-        ctx = {};
-      }
+      } catch {}
       const matchedSku = getSku(brand.id, ctx.matchedSku) || brand.skus[0];
       logMessage(lead.lead_id, lead.brand_id, 'system', `📡 Khách vào từ Radar (${ctx.groupName || 'Cộng đồng'}): ${ctx.summary || ''}`, [], 'radar_entry');
       lead = updateLead(lead.lead_id, {
@@ -499,15 +784,14 @@ export async function handleCustomerAction({
           `Dựa trên nhu cầu của mình, **${brand.shortName}** đề xuất mã **${matchedSku.code} — ${matchedSku.name}** (giá chuẩn **${formatVnd(matchedSku.price)} / ${matchedSku.unit}**).\n` +
           `Anh/chị bấm kiểm tra lịch trống ngay bên dưới hoặc chat thêm yêu cầu nhé:`,
         [
-          { label: `📅 Kiểm tra lịch cho ${matchedSku.code}`, data: `cb:pick_sku:${matchedSku.code}` },
-          { label: '📋 Xem tất cả lựa chọn', data: 'cb:list_skus' },
-          { label: '👩‍💼 Gặp Nhân viên 1-1', data: 'cb:handoff' }
+          { label: `📅 Kiểm tra lịch cho ${matchedSku.code}`, data: scopedCb(brand.id, `pick_sku:${matchedSku.code}`) },
+          { label: '📋 Xem tất cả lựa chọn', data: scopedCb(brand.id, 'list_skus') },
+          { label: '👩‍💼 Gặp Nhân viên 1-1', data: scopedCb(brand.id, 'handoff') }
         ],
         'radar_context_greet'
       );
     }
 
-    // Luồng 1: AI Promo post deep-link carries SKU!
     if (resolved.clickRow?.sku_code) {
       const targetSku = getSku(brand.id, resolved.clickRow.sku_code);
       if (targetSku) {
@@ -526,24 +810,45 @@ export async function handleCustomerAction({
     return deliverToCustomer(lead, 'bot', menu.text, menu.buttons, 'welcome');
   }
 
-  // Log incoming customer free-text if any
+  // Handle media placeholder (photo/voice/document/location)
+  if (mediaNotice) {
+    logMessage(lead.lead_id, lead.brand_id, 'customer', mediaNotice, [], 'customer_media');
+    emitInboxUpdate(lead, 'customer_media', mediaNotice);
+    if (lead.chat_mode === 'STAFF_1ON1' || lead.chat_mode === 'BOT_TO_STAFF') {
+      notifySalesChannel(lead, { eventType: 'CUSTOMER_1ON1_MSG', brand, text: mediaNotice });
+      return { suppressedBotReply: true, chatMode: lead.chat_mode };
+    }
+    return deliverToCustomer(
+      lead,
+      'bot',
+      `📎 Em đã ghi nhận file/ảnh anh/chị vừa gửi! Nếu anh/chị cần nhân viên kiểm tra trực tiếp hoá đơn hoặc yêu cầu riêng, hãy bấm nút **Gặp Nhân viên 1-1** bên dưới nhé:`,
+      [
+        { label: '👩‍💼 Chuyển Nhân viên 1-1 xem ngay', data: scopedCb(brand.id, 'handoff') },
+        { label: '📋 Xem bảng giá & lịch trống', data: scopedCb(brand.id, 'list_skus') }
+      ],
+      'media_ack'
+    );
+  }
+
+  // Log incoming customer text (or button label when user clicks in Simulator)
   if (text && text.trim()) {
     logMessage(lead.lead_id, lead.brand_id, 'customer', text.trim(), [], 'customer_msg');
+    emitInboxUpdate(lead, 'customer_msg', text.trim().slice(0, 110));
   }
 
   // 2. Opt-out / Resume
-  if ((text && /^\/stop\b/i.test(text.trim())) || callbackData === 'cb:opt_out') {
+  if ((text && /^\/stop\b/i.test(text.trim())) || cleanCb === 'cb:opt_out') {
     lead = updateLead(lead.lead_id, { optedOut: 1, stage: 'OPTED_OUT', botState: 'OPTED_OUT' });
     return deliverToCustomer(
       lead,
       'bot',
       '🔕 Em đã dừng gửi tin nhắn tự động cho anh/chị. Khi nào cần hỗ trợ lại chỉ cần bấm nút bên dưới hoặc nhắn /start ạ.',
-      [{ label: '▶️ Kích hoạt lại trợ lý AI', data: 'cb:resume_bot' }],
+      [{ label: '▶️ Kích hoạt lại trợ lý AI', data: scopedCb(brand.id, 'resume_bot') }],
       'opted_out'
     );
   }
 
-  if (callbackData === 'cb:resume_bot') {
+  if (cleanCb === 'cb:resume_bot') {
     lead = updateLead(lead.lead_id, { chatMode: 'BOT_AUTO', optedOut: 0, handoffReason: '' });
     logMessage(lead.lead_id, lead.brand_id, 'system', '🤖 Cuộc hội thoại đã được chuyển lại cho Trợ lý AI.', [], 'resume_bot');
     const menu = buildBrandWelcomeMenu(brand);
@@ -551,7 +856,7 @@ export async function handleCustomerAction({
   }
 
   // 3. Explicit Staff Handoff Button (Kịch bản 3: Bot -> Người)
-  if (callbackData === 'cb:handoff') {
+  if (cleanCb === 'cb:handoff') {
     lead = updateLead(lead.lead_id, {
       chatMode: 'BOT_TO_STAFF',
       handoffReason: 'Khách bấm nút gặp Nhân viên / Lễ tân 1-1',
@@ -559,18 +864,22 @@ export async function handleCustomerAction({
       botState: 'STAFF_HANDLING'
     });
     logMessage(lead.lead_id, lead.brand_id, 'system', '🔄 Đã chuyển từ Bot sang Nhân viên 1-1. Bot tự động tạm dừng.', [], 'handoff');
+    notifySalesChannel(lead, { eventType: 'HANDOFF', brand, text: 'Khách bấm nút [Gặp Nhân viên 1-1]' });
     return deliverToCustomer(
       lead,
       'bot',
-      `👩‍💼 Em đã chuyển cuộc trò chuyện sang **Nhân viên tư vấn 1-1 của ${brand.shortName}**. Anh/chị nhắn trực tiếp yêu cầu chi tiết bên dưới nhé — chuyên viên sẽ trả lời ngay tại đây!`,
-      [{ label: '🤖 Quay lại trợ lý AI', data: 'cb:resume_bot' }],
+      `👩‍💼 Em đã chuyển cuộc trò chuyện sang **Nhân viên tư vấn 1-1 của ${brand.shortName}** (đã bắn thông báo tới chuyên viên). Anh/chị nhắn trực tiếp yêu cầu chi tiết bên dưới nhé!`,
+      [{ label: '🤖 Quay lại trợ lý AI', data: scopedCb(brand.id, 'resume_bot') }],
       'handoff_ack'
     );
   }
 
   // 4. Enforce STAFF_1ON1 or BOT_TO_STAFF modes (no AI Bot reply!)
   if (lead.chat_mode === 'STAFF_1ON1' || lead.chat_mode === 'BOT_TO_STAFF') {
-    updateLead(lead.lead_id, {}); // bump last_active_at
+    lead = updateLead(lead.lead_id, {});
+    if (text && text.trim()) {
+      notifySalesChannel(lead, { eventType: 'CUSTOMER_1ON1_MSG', brand, text: text.trim() });
+    }
     return {
       suppressedBotReply: true,
       chatMode: lead.chat_mode,
@@ -579,17 +888,19 @@ export async function handleCustomerAction({
   }
 
   // 5. Handle BOT_AUTO Callbacks
-  if (callbackData === 'cb:list_skus') {
-    const buttons = brand.skus.filter((s) => !s.isAddon).map((s) => ({
-      label: `${s.code} • ${s.name} (${formatVnd(s.price)})`.slice(0, 58),
-      data: `cb:pick_sku:${s.code}`
-    }));
-    buttons.push({ label: '👩‍💼 Chat 1-1 với Nhân viên', data: 'cb:handoff' });
+  if (cleanCb === 'cb:list_skus') {
+    const buttons = brand.skus
+      .filter((s) => !s.isAddon)
+      .map((s) => ({
+        label: `${s.code} • ${s.name} (${formatVnd(s.price)})`.slice(0, 58),
+        data: scopedCb(brand.id, `pick_sku:${s.code}`)
+      }));
+    buttons.push({ label: '👩‍💼 Chat 1-1 với Nhân viên', data: scopedCb(brand.id, 'handoff') });
     return deliverToCustomer(lead, 'bot', `📋 Danh mục sản phẩm/dịch vụ chuẩn tại **${brand.shortName}**:`, buttons, 'sku_list');
   }
 
-  if (callbackData.startsWith('cb:budget:')) {
-    const tier = callbackData.replace('cb:budget:', '');
+  if (cleanCb.startsWith('cb:budget:')) {
+    const tier = cleanCb.replace('cb:budget:', '');
     let list = brand.skus.filter((s) => !s.isAddon);
     if (brand.id === 'still_saigon') {
       if (tier === 'low') list = list.filter((s) => s.price <= 1500000);
@@ -598,9 +909,9 @@ export async function handleCustomerAction({
     }
     const buttons = list.map((s) => ({
       label: `${s.code} • ${s.name} — ${formatVnd(s.price)}`.slice(0, 58),
-      data: `cb:pick_sku:${s.code}`
+      data: scopedCb(brand.id, `pick_sku:${s.code}`)
     }));
-    buttons.push({ label: '📋 Xem tất cả', data: 'cb:list_skus' });
+    buttons.push({ label: '📋 Xem tất cả', data: scopedCb(brand.id, 'list_skus') });
     return deliverToCustomer(
       lead,
       'bot',
@@ -610,14 +921,14 @@ export async function handleCustomerAction({
     );
   }
 
-  if (callbackData.startsWith('cb:pick_sku:')) {
-    const skuCode = callbackData.replace('cb:pick_sku:', '');
+  if (cleanCb.startsWith('cb:pick_sku:')) {
+    const skuCode = cleanCb.replace('cb:pick_sku:', '');
     const sku = getSku(brand.id, skuCode) || brand.skus[0];
     return sendDatePrompt(lead, brand, sku);
   }
 
-  if (callbackData.startsWith('cb:date:')) {
-    const [, , checkInDate, checkOutDate] = callbackData.split(':');
+  if (cleanCb.startsWith('cb:date:')) {
+    const [, , checkInDate, checkOutDate] = cleanCb.split(':');
     const draft = getDraft(lead);
     const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
     lead = updateLead(lead.lead_id, {
@@ -626,27 +937,29 @@ export async function handleCustomerAction({
       draftPatch: { skuCode: sku.code, checkInDate, checkOutDate }
     });
     const maxG = sku.maxGuests || 4;
-    const buttons = [1, 2, 3, 4]
-      .filter((n) => n <= maxG + 1)
-      .map((n) => ({ label: `👤 ${n} khách`, data: `cb:guests:${n}` }));
+    const buttons = Array.from({ length: maxG }, (_, i) => i + 1).map((n) => ({
+      label: `👤 ${n} khách`,
+      data: scopedCb(brand.id, `guests:${n}`)
+    }));
+    buttons.push({ label: `👨‍👩‍👧‍👦 Đoàn > ${maxG} khách (Tư vấn 1-1)`, data: scopedCb(brand.id, 'handoff') });
     return deliverToCustomer(
       lead,
       'bot',
-      `Đã ghi nhận ngày **${formatDateShortVi(checkInDate)} → ${formatDateShortVi(checkOutDate)}**.\nSố lượng khách lưu trú là bao nhiêu người ạ?`,
+      `Đã ghi nhận ngày **${formatDateShortVi(checkInDate)} → ${formatDateShortVi(checkOutDate)}**.\nSố lượng khách lưu trú là bao nhiêu người ạ (tối đa ${maxG} khách)?`,
       buttons,
       'ask_guests'
     );
   }
 
-  if (callbackData.startsWith('cb:date_slot:')) {
-    const checkInDate = callbackData.replace('cb:date_slot:', '');
+  if (cleanCb.startsWith('cb:date_slot:')) {
+    const checkInDate = cleanCb.replace('cb:date_slot:', '');
     const draft = getDraft(lead);
     const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
     return sendSlotPrompt(lead, brand, sku, checkInDate);
   }
 
-  if (callbackData.startsWith('cb:slot:')) {
-    const timeSlot = callbackData.replace('cb:slot:', '');
+  if (cleanCb.startsWith('cb:slot:')) {
+    const timeSlot = cleanCb.replace('cb:slot:', '');
     const draft = getDraft(lead);
     const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
     const checkInDate = draft.checkInDate || getTodayVnIso();
@@ -658,13 +971,14 @@ export async function handleCustomerAction({
       skuCode: sku.code,
       checkInDate,
       timeSlot,
-      guestsCount: draft.guestsCount || 1
+      guestsCount: draft.guestsCount || 1,
+      repId: lead.rep_id
     });
-    return sendAvailabilityQuote(lead, brand, sku, avail, baseUrl);
+    return sendAvailabilityQuote(lead, brand, sku, avail);
   }
 
-  if (callbackData.startsWith('cb:guests:')) {
-    const guestsCount = Number(callbackData.replace('cb:guests:', '')) || 2;
+  if (cleanCb.startsWith('cb:guests:')) {
+    const guestsCount = Number(cleanCb.replace('cb:guests:', '')) || 2;
     const draft = getDraft(lead);
     const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
     const checkInDate = draft.checkInDate || getTodayVnIso();
@@ -678,84 +992,56 @@ export async function handleCustomerAction({
       checkInDate,
       checkOutDate,
       timeSlot: draft.timeSlot || '',
-      guestsCount
+      guestsCount,
+      repId: lead.rep_id
     });
-    return sendAvailabilityQuote(lead, brand, sku, avail, baseUrl);
+    return sendAvailabilityQuote(lead, brand, sku, avail);
   }
 
-  if (callbackData === 'cb:confirm_booking') {
-    const draft = getDraft(lead);
-    const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
-    const checkInDate = draft.checkInDate || getTodayVnIso();
-    const checkOutDate = draft.checkOutDate || (brand.archetype === 'ROOM_NIGHT' ? addDaysIso(checkInDate, 1) : '');
-    const result = createBookingRecord({
-      brandId: brand.id,
-      leadId: lead.lead_id,
-      skuCode: sku.code,
-      checkInDate,
-      checkOutDate,
-      timeSlot: draft.timeSlot || '',
-      guestsCount: draft.guestsCount || 2
-    });
+  if (cleanCb.startsWith('cb:quick_phone:')) {
+    const p = cleanCb.replace('cb:quick_phone:', '');
+    lead = updateLead(lead.lead_id, { phone: p });
+    return executeConfirmBooking(lead, brand, baseUrl);
+  }
 
-    if (!result.ok) {
-      return sendAvailabilityQuote(lead, brand, sku, result.availability, baseUrl);
+  if (cleanCb === 'cb:confirm_booking') {
+    if (!lead.phone) {
+      return promptForPhoneNumber(lead, brand);
     }
+    return executeConfirmBooking(lead, brand, baseUrl);
+  }
 
-    const booking = result.booking;
-    lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(lead.lead_id);
-    const voucherUrl = `${baseUrl}/voucher/${booking.ref_code}`;
-    const trackUrl = `${baseUrl}/track/${booking.ref_code}`;
-
-    if (opsNotifier) {
-      opsNotifier({ brand, booking, voucherUrl, trackUrl }).catch(() => {});
-    }
-
-    const buttons = [
-      { label: '📅 Dời lịch', data: `cb:resched:${booking.ref_code}` },
-      { label: '❌ Huỷ đặt chỗ', data: `cb:cancel:${booking.ref_code}` },
-      { label: '👩‍💼 Gặp nhân viên 1-1', data: 'cb:handoff' }
-    ];
-
-    if (booking.status === 'CONFIRMED') {
+  if (cleanCb.startsWith('cb:paid_check:')) {
+    const refCode = cleanCb.replace('cb:paid_check:', '');
+    const b = db.prepare('SELECT * FROM bookings WHERE ref_code = ?').get(refCode);
+    if (!b) return deliverToCustomer(lead, 'bot', `⚠️ Không tìm thấy mã #${refCode}.`, [], 'paid_check_err');
+    if (b.deposit_status === 'DEPOSIT_PAID') {
       return deliverToCustomer(
         lead,
         'bot',
-        `🎉 **XÁC NHẬN ĐẶT CHỖ THÀNH CÔNG #${booking.ref_code}**\n` +
-          `• Trạng thái: **CONFIRMED** (Hệ thống đã trừ tồn kho thực tế)\n` +
-          `• Dịch vụ: **${booking.sku_code} — ${booking.sku_name}**\n` +
-          `• Thời gian: **${formatScheduleLabel(booking)}**\n` +
-          `• Tổng tiền: **${formatVnd(booking.total_amount_vnd)}**\n` +
-          `• Nguồn UTM ghi nhận: \`${booking.utm_source} / ${booking.utm_campaign}\`\n` +
-          `🎫 Thẻ xác nhận QR: ${voucherUrl}`,
-        buttons,
-        'booking_confirmed'
+        `✅ Đơn **#${b.ref_code}** đã xác nhận **NHẬN ĐỦ CỌC VIETQR (${formatVnd(b.deposit_paid_vnd)})**!`,
+        [],
+        'paid_ok'
       );
     }
-
     return deliverToCustomer(
       lead,
       'bot',
-      `⏳ **ĐÃ TẠO PHIẾU YÊU CẦU #${booking.ref_code} (CHỜ NHÂN VIÊN XÁC NHẬN)**\n` +
-        `• Trạng thái: **PENDING_STAFF** (Chưa chốt cứng cho tới khi chuyên viên duyệt lịch)\n` +
-        `• Dịch vụ: **${booking.sku_code} — ${booking.sku_name}**\n` +
-        `• Lịch đề xuất: **${formatScheduleLabel(booking)}**\n` +
-        `• Giá trị: **${formatVnd(booking.total_amount_vnd)}**\n` +
-        `🔗 Theo dõi phiếu: ${voucherUrl}`,
-      buttons,
-      'booking_pending_staff'
+      `⏳ Hệ thống đang chờ biến động số dư VietQR cho mã **${b.ref_code.replace(/-/g, '')}** (thường khớp trong 1–3 giây sau khi chuyển). Hoặc anh/chị có thể gửi ảnh chụp giao dịch vào đây để Nhân viên duyệt ngay!`,
+      [{ label: '👩‍💼 Gửi ảnh / Nhờ nhân viên kiểm tra', data: scopedCb(brand.id, 'handoff') }],
+      'paid_waiting'
     );
   }
 
   // Self-service Reschedule
-  if (callbackData.startsWith('cb:resched:')) {
-    const refCode = callbackData.replace('cb:resched:', '');
+  if (cleanCb.startsWith('cb:resched:')) {
+    const refCode = cleanCb.replace('cb:resched:', '');
     const booking = db.prepare('SELECT * FROM bookings WHERE ref_code = ?').get(refCode);
     if (!booking || booking.status === 'CANCELLED') {
       return deliverToCustomer(lead, 'bot', `⚠️ Mã **#${refCode}** không tồn tại hoặc đã huỷ.`, [], 'resched_invalid');
     }
     const buttons = buildRescheduleOptions(brand, booking);
-    buttons.push({ label: '👩‍💼 Nhờ nhân viên đổi ngày khác', data: 'cb:handoff' });
+    buttons.push({ label: '👩‍💼 Nhờ nhân viên đổi ngày khác', data: scopedCb(brand.id, 'handoff') });
     return deliverToCustomer(
       lead,
       'bot',
@@ -765,11 +1051,11 @@ export async function handleCustomerAction({
     );
   }
 
-  if (callbackData.startsWith('cb:resched_apply:')) {
-    const parts = callbackData.split(':');
+  if (cleanCb.startsWith('cb:ra:') || cleanCb.startsWith('cb:resched_apply:')) {
+    const parts = cleanCb.split(':');
     const refCode = parts[2];
     const newDate = parts[3];
-    const extra = parts[4] || '';
+    const extra = parts.slice(4).join(':') || '';
     const isSlot = extra.includes(':');
     const newOut = !isSlot ? addDaysIso(newDate, Number(extra) || 1) : '';
     const newSlot = isSlot ? extra : '';
@@ -777,19 +1063,24 @@ export async function handleCustomerAction({
       newCheckInDate: newDate,
       newCheckOutDate: newOut,
       newTimeSlot: newSlot,
-      actor: 'customer'
+      actor: 'customer',
+      expectedLeadId: lead.lead_id
     });
     if (!res.ok) {
       return deliverToCustomer(
         lead,
         'bot',
-        `⚠️ Lịch mới anh/chị chọn đã hết chỗ trống. Vui lòng chọn ngày khác hoặc nhắn Nhân viên hỗ trợ:`,
-        [{ label: '📅 Chọn ngày khác', data: `cb:resched:${refCode}` }, { label: '👩‍💼 Gặp nhân viên', data: 'cb:handoff' }],
+        `⚠️ ${res.error || 'Lịch mới anh/chị chọn đã hết chỗ trống'}. Vui lòng chọn ngày khác hoặc nhắn Nhân viên hỗ trợ:`,
+        [
+          { label: '📅 Chọn ngày khác', data: scopedCb(brand.id, `resched:${refCode}`) },
+          { label: '👩‍💼 Gặp nhân viên', data: scopedCb(brand.id, 'handoff') }
+        ],
         'resched_full'
       );
     }
     const b = res.booking;
     lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(lead.lead_id);
+    emitInboxUpdate(lead, 'reschedule', `Khách dời lịch #${b.ref_code}`);
     return deliverToCustomer(
       lead,
       'bot',
@@ -799,46 +1090,74 @@ export async function handleCustomerAction({
         `• Lịch mới: **${formatScheduleLabel(b)}**\n` +
         `• Tổng tiền cập nhật: **${formatVnd(b.total_amount_vnd)}**`,
       [
-        { label: '📅 Dời lịch tiếp', data: `cb:resched:${b.ref_code}` },
-        { label: '❌ Huỷ đặt chỗ', data: `cb:cancel:${b.ref_code}` }
+        { label: '📅 Dời lịch tiếp', data: scopedCb(brand.id, `resched:${b.ref_code}`) },
+        { label: '❌ Huỷ đặt chỗ', data: scopedCb(brand.id, `cancel:${b.ref_code}`) }
       ],
       'resched_done'
     );
   }
 
   // Self-service Cancel
-  if (callbackData.startsWith('cb:cancel:')) {
-    const refCode = callbackData.replace('cb:cancel:', '');
+  if (cleanCb.startsWith('cb:cancel:')) {
+    const refCode = cleanCb.replace('cb:cancel:', '');
     return deliverToCustomer(
       lead,
       'bot',
       `⚠️ Anh/chị chắc chắn muốn **HUỶ** mã đặt chỗ **#${refCode}**? Kho phòng/lịch hẹn sẽ được mở lại ngay lập tức.`,
       [
-        { label: `❌ Xác nhận huỷ #${refCode}`, data: `cb:cancel_confirm:${refCode}` },
-        { label: '📅 Thay vào đó hãy Dời lịch', data: `cb:resched:${refCode}` }
+        { label: `❌ Xác nhận huỷ #${refCode}`, data: scopedCb(brand.id, `cc:${refCode}`) },
+        { label: '📅 Thay vào đó hãy Dời lịch', data: scopedCb(brand.id, `resched:${refCode}`) }
       ],
       'cancel_ask'
     );
   }
 
-  if (callbackData.startsWith('cb:cancel_confirm:')) {
-    const refCode = callbackData.replace('cb:cancel_confirm:', '');
-    const res = cancelBooking(refCode, { reason: 'Khách xác nhận huỷ trong Telegram Bot', actor: 'customer' });
+  if (cleanCb.startsWith('cb:cc:') || cleanCb.startsWith('cb:cancel_confirm:')) {
+    const refCode = cleanCb.replace(/^cb:(?:cc|cancel_confirm):/, '');
+    const res = cancelBooking(refCode, {
+      reason: 'Khách xác nhận huỷ trong Telegram Bot',
+      actor: 'customer',
+      expectedLeadId: lead.lead_id
+    });
     if (!res.ok) {
       return deliverToCustomer(lead, 'bot', `⚠️ ${res.error}`, [], 'cancel_err');
     }
     lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(lead.lead_id);
+    emitInboxUpdate(lead, 'cancel', `Khách huỷ đơn #${refCode}`);
     return deliverToCustomer(
       lead,
       'bot',
       `❌ **Đã huỷ đặt chỗ #${refCode}** và hoàn trả tồn kho. Số liệu báo cáo UTM cũng đã tự động loại trừ đơn huỷ này.\nKhi nào cần đặt lại anh/chị chỉ cần chọn dịch vụ bên dưới nhé:`,
-      [{ label: '📋 Đặt lại dịch vụ khác', data: 'cb:list_skus' }],
+      [{ label: '📋 Đặt lại dịch vụ khác', data: scopedCb(brand.id, 'list_skus') }],
       'cancel_done'
     );
   }
 
-  // 6. Free-Text AI Hybrid Consultation (80/20)
+  // 6. State-Aware Free-Text Handling
   const draft = getDraft(lead);
+  const typedPhone = extractPhoneNumber(text);
+
+  // If bot asked for phone before confirming, capture it & complete booking!
+  if (lead.bot_state === 'AWAIT_CONTACT') {
+    if (typedPhone) {
+      lead = updateLead(lead.lead_id, { phone: typedPhone });
+      return executeConfirmBooking(lead, brand, baseUrl);
+    }
+    if (!/huỷ|hủy|cancel|đổi|nhân viên/i.test(text || '')) {
+      return deliverToCustomer(
+        lead,
+        'bot',
+        `📱 Số điện thoại chưa đúng định dạng Việt Nam. Anh/chị nhập giúp em số dạng **09xx...** (10 số) để chốt đơn nhé:`,
+        lead.is_simulated ? [{ label: '📱 Dùng SĐT nhanh 0909 888 686', data: scopedCb(brand.id, 'quick_phone:0909888686') }] : [],
+        'retry_phone',
+        lead.is_simulated === 0 ? { requestContact: true } : {}
+      );
+    }
+  } else if (typedPhone) {
+    lead = updateLead(lead.lead_id, { phone: typedPhone });
+  }
+
+  // Natural Vietnamese dates parsing
   const parsedDates = tryParseUserDateRange(text);
   if (parsedDates && draft.skuCode) {
     const sku = getSku(brand.id, draft.skuCode);
@@ -853,15 +1172,52 @@ export async function handleCustomerAction({
           skuCode: sku.code,
           checkInDate: parsedDates.checkInDate,
           checkOutDate: parsedDates.checkOutDate,
-          guestsCount: guests
+          guestsCount: guests,
+          repId: lead.rep_id
         });
-        return sendAvailabilityQuote(lead, brand, sku, avail, baseUrl);
+        return sendAvailabilityQuote(lead, brand, sku, avail);
+      }
+      if (parsedDates.timeHint) {
+        const avail = checkSkuAvailability({
+          brandId: brand.id,
+          skuCode: sku.code,
+          checkInDate: parsedDates.checkInDate,
+          timeSlot: parsedDates.timeHint,
+          guestsCount: draft.guestsCount || 1,
+          repId: lead.rep_id
+        });
+        lead = updateLead(lead.lead_id, {
+          draftPatch: { checkInDate: parsedDates.checkInDate, timeSlot: parsedDates.timeHint }
+        });
+        return sendAvailabilityQuote(lead, brand, sku, avail);
       }
       return sendSlotPrompt(lead, brand, sku, parsedDates.checkInDate);
     }
   }
 
-  const intent = await consultBudgetAndIntent({ brand, userText: text, draft });
+  // Load recent messages for contextual AI
+  const recentHistory = db
+    .prepare('SELECT sender_role, text FROM messages WHERE lead_id = ? ORDER BY id DESC LIMIT 6')
+    .all(lead.lead_id)
+    .reverse();
+
+  const intent = await consultBudgetAndIntent({
+    brand,
+    userText: text,
+    draft,
+    history: recentHistory
+  });
+
+  if (intent.optOutRequested) {
+    lead = updateLead(lead.lead_id, { optedOut: 1, stage: 'OPTED_OUT', botState: 'OPTED_OUT' });
+    return deliverToCustomer(
+      lead,
+      'bot',
+      '🔕 Em đã dừng gửi tin nhắn tự động theo yêu cầu của anh/chị ạ.',
+      [{ label: '▶️ Kích hoạt lại trợ lý AI', data: scopedCb(brand.id, 'resume_bot') }],
+      'opted_out'
+    );
+  }
 
   if (intent.handoffRequested) {
     lead = updateLead(lead.lead_id, {
@@ -871,13 +1227,22 @@ export async function handleCustomerAction({
       botState: 'STAFF_HANDLING'
     });
     logMessage(lead.lead_id, lead.brand_id, 'system', '🔄 AI nhận diện yêu cầu gặp nhân viên / hoá đơn VAT / thoả thuận riêng → Chuyển Nhân viên 1-1.', [], 'handoff');
+    notifySalesChannel(lead, { eventType: 'HANDOFF', brand, text: text.slice(0, 200) });
     return deliverToCustomer(
       lead,
       'bot',
-      `👩‍💼 Dạ em đã chuyển yêu cầu của anh/chị sang **Nhân viên tư vấn 1-1 (${brand.shortName})**. Chuyên viên sẽ hỗ trợ trực tiếp ngay tại khung chat này ạ!`,
-      [{ label: '🤖 Quay lại trợ lý AI', data: 'cb:resume_bot' }],
+      `👩‍💼 Dạ em đã chuyển yêu cầu của anh/chị sang **Nhân viên tư vấn 1-1 (${brand.shortName})** và báo ngay cho chuyên viên phụ trách. Chuyên viên sẽ hỗ trợ trực tiếp ngay tại đây ạ!`,
+      [{ label: '🤖 Quay lại trợ lý AI', data: scopedCb(brand.id, 'resume_bot') }],
       'handoff_auto'
     );
+  }
+
+  // State-aware natural text confirmation ("Ok chốt nhé" when bot_state === 'AWAIT_CONFIRM')
+  if (intent.confirmRequested && lead.bot_state === 'AWAIT_CONFIRM' && draft.skuCode) {
+    if (!lead.phone) {
+      return promptForPhoneNumber(lead, brand);
+    }
+    return executeConfirmBooking(lead, brand, baseUrl);
   }
 
   if (intent.cancelRequested) {
@@ -890,8 +1255,8 @@ export async function handleCustomerAction({
         'bot',
         `Anh/chị muốn **huỷ** đơn **#${latestBooking.ref_code}** (${latestBooking.sku_code} • ${formatScheduleLabel(latestBooking)}) đúng không ạ?`,
         [
-          { label: `❌ Xác nhận huỷ #${latestBooking.ref_code}`, data: `cb:cancel_confirm:${latestBooking.ref_code}` },
-          { label: `📅 Dời lịch #${latestBooking.ref_code}`, data: `cb:resched:${latestBooking.ref_code}` }
+          { label: `❌ Xác nhận huỷ #${latestBooking.ref_code}`, data: scopedCb(brand.id, `cc:${latestBooking.ref_code}`) },
+          { label: `📅 Dời lịch #${latestBooking.ref_code}`, data: scopedCb(brand.id, `resched:${latestBooking.ref_code}`) }
         ],
         'cancel_prompt'
       );
@@ -920,9 +1285,9 @@ export async function handleCustomerAction({
 
   const buttons = intent.matchedSkus.map((s) => ({
     label: `✅ Chọn ${s.code} • ${s.name} (${formatVnd(s.price)})`.slice(0, 58),
-    data: `cb:pick_sku:${s.code}`
+    data: scopedCb(brand.id, `pick_sku:${s.code}`)
   }));
-  buttons.push({ label: '👩‍💼 Chat 1-1 với Nhân viên', data: 'cb:handoff' });
+  buttons.push({ label: '👩‍💼 Chat 1-1 với Nhân viên', data: scopedCb(brand.id, 'handoff') });
 
   return deliverToCustomer(
     lead,
@@ -963,20 +1328,27 @@ export async function switchLeadChatMode({ leadId, chatMode, reason = '' }) {
     BOT_TO_STAFF: '🔄 Chuyển sang chế độ: Bot → Nhân viên tiếp quản 1-1'
   };
   logMessage(lead.lead_id, lead.brand_id, 'system', labelMap[chatMode], [], 'mode_switch');
+  emitInboxUpdate(updated, 'mode_switch', labelMap[chatMode]);
 
   if (chatMode === 'BOT_TO_STAFF' && lead.is_simulated === 0) {
     await deliverToCustomer(
       updated,
       'staff',
       '👩‍💼 Chuyên viên tư vấn đã trực tiếp tiếp nhận hội thoại để hỗ trợ anh/chị 1-1.',
-      [{ label: '🤖 Quay lại trợ lý AI', data: 'cb:resume_bot' }],
+      [{ label: '🤖 Quay lại trợ lý AI', data: scopedCb(lead.brand_id, 'resume_bot') }],
       'staff_takeover_notice'
     );
   }
   return { ok: true, lead: updated };
 }
 
-export async function triggerLeadNurtureStep({ leadId, stepKey = '+30p', offerSkuCode = '', baseUrl = 'http://localhost:3456' }) {
+export async function triggerLeadNurtureStep({
+  leadId,
+  stepKey = '+30p',
+  offerSkuCode = '',
+  allowPostBooking = false,
+  baseUrl = 'http://localhost:3456'
+}) {
   const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
   if (!lead) return { ok: false, error: 'Không tìm thấy khách hàng' };
   if (lead.opted_out === 1) {
@@ -985,6 +1357,9 @@ export async function triggerLeadNurtureStep({ leadId, stepKey = '+30p', offerSk
   if (lead.chat_mode !== 'BOT_AUTO') {
     return { ok: false, error: 'Nhân viên đang tiếp quản 1-1 — hệ thống tự động ngắt chuỗi nuôi Bot để tránh đè tin nhắn.' };
   }
+  if (!allowPostBooking && ['CONFIRMED', 'RESCHEDULED', 'CHECKED_IN', 'CANCELLED', 'OPTED_OUT'].includes(lead.stage)) {
+    return { ok: false, error: `Khách đã ở trạng thái ${lead.stage} — không gửi tin bám đuổi bỏ dở.` };
+  }
 
   const brand = getBrand(lead.brand_id);
   const copy = buildNurtureCopy({ brand, lead, stepKey, offerSkuCode, baseUrl });
@@ -992,15 +1367,15 @@ export async function triggerLeadNurtureStep({ leadId, stepKey = '+30p', offerSk
 
   db.prepare(`
     INSERT INTO utm_clicks (
-      click_id, brand_id, sku_code, flow_type, platform,
+      click_id, rep_id, brand_id, sku_code, flow_type, platform,
       utm_source, utm_medium, utm_campaign, utm_content
-    ) VALUES (?, ?, ?, 'nurture', ?, 'bot_nurture', 'retarget_nurture', ?, ?)
-  `).run(copy.clickId, brand.id, copy.sku.code, lead.platform, `nurture_${stepKey}`, lead.lead_id);
+    ) VALUES (?, ?, ?, ?, 'nurture', ?, 'bot_nurture', 'retarget_nurture', ?, ?)
+  `).run(copy.clickId, normalizeRepId(lead.rep_id), brand.id, copy.sku.code, lead.platform, `nurture_${stepKey}`, lead.lead_id);
 
   db.prepare(`
-    INSERT INTO nurture_logs (brand_id, lead_id, trigger_type, sku_code, message_text, utm_url)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(brand.id, lead.lead_id, offerSkuCode ? `CAMPAIGN_${copy.sku.code}` : stepKey, copy.sku.code, copy.text, copy.utmUrl);
+    INSERT INTO nurture_logs (rep_id, brand_id, lead_id, trigger_type, sku_code, message_text, utm_url)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(normalizeRepId(lead.rep_id), brand.id, lead.lead_id, offerSkuCode ? `CAMPAIGN_${copy.sku.code}` : stepKey, copy.sku.code, copy.text, copy.utmUrl);
 
   db.prepare(`UPDATE leads SET nurture_step = nurture_step + 1, last_active_at = ? WHERE lead_id = ?`)
     .run(now, lead.lead_id);
@@ -1010,10 +1385,11 @@ export async function triggerLeadNurtureStep({ leadId, stepKey = '+30p', offerSk
   return { ok: true, lead: updated, logText: copy.text, utmUrl: copy.utmUrl };
 }
 
-export async function sendNurtureOfferCampaign({ brandId, leadIds = [], offerSkuCode = '', baseUrl = 'http://localhost:3456' }) {
+export async function sendNurtureOfferCampaign({ repId = 'main', brandId, leadIds = [], offerSkuCode = '', baseUrl = 'http://localhost:3456' }) {
+  const cleanRep = normalizeRepId(repId);
   const targets = leadIds.length > 0
-    ? leadIds.map((id) => db.prepare('SELECT * FROM leads WHERE lead_id = ? AND brand_id = ?').get(id, brandId)).filter(Boolean)
-    : db.prepare(`SELECT * FROM leads WHERE brand_id = ? AND stage = 'HESITATING' AND opted_out = 0`).all(brandId);
+    ? leadIds.map((id) => db.prepare('SELECT * FROM leads WHERE lead_id = ? AND brand_id = ? AND rep_id = ?').get(id, brandId, cleanRep)).filter(Boolean)
+    : db.prepare(`SELECT * FROM leads WHERE rep_id = ? AND brand_id = ? AND stage = 'HESITATING' AND opted_out = 0`).all(cleanRep, brandId);
 
   const results = [];
   for (const lead of targets) {
@@ -1030,6 +1406,7 @@ export async function sendNurtureOfferCampaign({ brandId, leadIds = [], offerSku
 export async function notifyLeadBookingUpdate({ actionType, booking, baseUrl = 'http://localhost:3456' }) {
   const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(booking.lead_id);
   if (!lead) return;
+  const brand = getBrand(booking.brand_id);
   const voucherUrl = `${baseUrl}/voucher/${booking.ref_code}`;
 
   if (actionType === 'MANUAL_CREATE' || actionType === 'APPROVE') {
@@ -1041,9 +1418,20 @@ export async function notifyLeadBookingUpdate({ actionType, booking, baseUrl = '
       `• Tổng tiền: **${formatVnd(booking.total_amount_vnd)}**\n` +
       `🎫 Thẻ QR xác nhận: ${voucherUrl}`;
     await deliverToCustomer(lead, 'staff', text, [
-      { label: '📅 Dời lịch', data: `cb:resched:${booking.ref_code}` },
-      { label: '❌ Huỷ đặt chỗ', data: `cb:cancel:${booking.ref_code}` }
+      { label: '📅 Dời lịch', data: scopedCb(brand.id, `resched:${booking.ref_code}`) },
+      { label: '❌ Huỷ đặt chỗ', data: scopedCb(brand.id, `cancel:${booking.ref_code}`) }
     ], 'booking_approved');
+    return;
+  }
+
+  if (actionType === 'DEPOSIT_PAID') {
+    const text =
+      `💸 **ĐÃ NHẬN CỌC VIETQR THÀNH CÔNG #${booking.ref_code}**\n` +
+      `• Số tiền đã nhận: **${formatVnd(booking.deposit_paid_vnd)}**\n` +
+      `• Trạng thái đơn: **${booking.status}** (Giữ chỗ cứng 100%)\n` +
+      `🎫 Thẻ QR xác nhận: ${voucherUrl}`;
+    await deliverToCustomer(lead, 'system', text, [], 'deposit_paid');
+    notifySalesChannel(lead, { eventType: 'DEPOSIT_PAID', brand, booking, voucherUrl });
     return;
   }
 

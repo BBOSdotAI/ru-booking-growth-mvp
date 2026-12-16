@@ -25,6 +25,8 @@ import {
 } from '../lib/format.js';
 
 export default function AttributionTab({
+  repId = 'main',
+  salesPin = '8888',
   brands,
   activeBrand,
   scope,
@@ -65,9 +67,9 @@ export default function AttributionTab({
             variant={scope === 'all' ? 'default' : 'outline'}
             onClick={() => onChangeScope('all')}
           >
-            Tổng hợp cả 5 ngành
+            Tổng hợp tất cả ngành
           </Button>
-          <a href={apiUrl(`/api/export-csv?brand=${scope === 'all' ? 'all' : activeBrand.id}`)}>
+          <a href={apiUrl(`/api/export-csv?rep=${encodeURIComponent(repId)}&brand=${scope === 'all' ? 'all' : activeBrand.id}`)}>
             <Button size="sm" variant="outline">
               <Download className="w-3.5 h-3.5" />
               Xuất CSV
@@ -77,7 +79,7 @@ export default function AttributionTab({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
         <Card>
           <CardContent className="p-4">
             <div className="text-xs text-zinc-500">Tổng Click UTM</div>
@@ -94,6 +96,13 @@ export default function AttributionTab({
           <CardContent className="p-4">
             <div className="text-xs text-emerald-700 font-medium">Chắc chắn đã chốt lịch</div>
             <div className="text-2xl font-bold mt-1 tabular-nums text-emerald-800">{kpis.confirmedBookingsCount}</div>
+          </CardContent>
+        </Card>
+        <Card className="border-indigo-200 bg-indigo-50/40">
+          <CardContent className="p-4">
+            <div className="text-xs text-indigo-700 font-medium">Đã thu cọc VietQR</div>
+            <div className="text-2xl font-bold mt-1 tabular-nums text-indigo-800">{kpis.depositPaidCount || 0}</div>
+            <div className="text-[11px] text-indigo-600 tabular-nums mt-0.5">{formatVnd(kpis.totalDepositPaidVnd || 0)}</div>
           </CardContent>
         </Card>
         <Card>
@@ -235,6 +244,9 @@ export default function AttributionTab({
                     </TableCell>
                     <TableCell className="text-xs">
                       <div className="font-medium">{b.guest_name}</div>
+                      {b.guest_phone && (
+                        <div className="font-mono text-[11px] text-emerald-700">{b.guest_phone}</div>
+                      )}
                       <div className="text-zinc-500">{b.guests_count} khách</div>
                     </TableCell>
                     <TableCell className="text-xs">
@@ -253,23 +265,40 @@ export default function AttributionTab({
                     </TableCell>
                     <TableCell>
                       <Badge variant={st.variant}>{st.label}</Badge>
+                      {b.deposit_status === 'DEPOSIT_PAID' && (
+                        <div className="mt-1">
+                          <Badge variant="success" className="text-[10px]">
+                            💸 Đã cọc {formatVnd(b.deposit_paid_vnd || b.deposit_required_vnd)}
+                          </Badge>
+                        </div>
+                      )}
+                      {b.deposit_status === 'AWAITING_DEPOSIT' && b.status !== 'CANCELLED' && (
+                        <div className="mt-1">
+                          <Badge variant="warning" className="text-[10px]">
+                            ⏳ Chờ cọc {formatVnd(b.deposit_required_vnd)}
+                          </Badge>
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-right font-semibold tabular-nums text-xs">
                       {b.status === 'CANCELLED' ? <s>{formatVnd(b.total_amount_vnd)}</s> : formatVnd(b.total_amount_vnd)}
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1.5">
-                        {scope === 'brand' && (
-                          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onOpenLeadThread(b.lead_id)}>
-                            Chat
-                          </Button>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => onOpenLeadThread(b.lead_id, b.brand_id)}
+                        >
+                          Chat
+                        </Button>
                         <a href={apiUrl(`/voucher/${b.ref_code}`)} target="_blank" rel="noreferrer">
                           <Button size="sm" variant="outline" className="h-7 px-2 text-xs">
                             <ExternalLink className="w-3 h-3" /> QR
                           </Button>
                         </a>
-                        <a href={apiUrl(`/track/${b.ref_code}`)} target="_blank" rel="noreferrer">
+                        <a href={apiUrl(`/track/${b.ref_code}?pin=${encodeURIComponent(salesPin)}`)} target="_blank" rel="noreferrer">
                           <Button size="sm" variant="secondary" className="h-7 px-2 text-xs">
                             Lễ tân
                           </Button>

@@ -1,135 +1,366 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  BellRing,
   Bot,
-  Building2,
+  CalendarCheck2,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Layers,
+  Lock,
   MessageSquare,
+  Plus,
   QrCode,
+  Radio,
   RefreshCw,
-  RotateCcw,
-  Workflow,
-  X
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  Volume2,
+  VolumeX,
+  Wallet
 } from 'lucide-react';
-import { Badge, Button, Card, CardContent } from './components/ui/shadcn.jsx';
-import { apiUrl } from './lib/format.js';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+  Select,
+  Separator
+} from './components/ui/shadcn.jsx';
+import { apiUrl, formatVnd } from './lib/format.js';
 import CatalogTab from './components/CatalogTab.jsx';
 import FlowsTab from './components/FlowsTab.jsx';
 import InboxTab from './components/InboxTab.jsx';
 import AttributionTab from './components/AttributionTab.jsx';
 
+function cleanRepId(value) {
+  return String(value || 'main')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '') || 'main';
+}
+
+function playSalesChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.setValueAtTime(880, now + 0.08);
+    gain.gain.setValueAtTime(0.06, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.27);
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn autoplay âm thanh trước khi click
+  }
+}
+
 export default function App() {
-  const [activeBrandId, setActiveBrandId] = useState('still_saigon');
-  const [activeTab, setActiveTab] = useState('catalog');
+  const initialParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+  const initialRep = cleanRepId(
+    initialParams.get('rep') || (typeof window !== 'undefined' ? localStorage.getItem('ru_sales_rep') : '') || 'main'
+  );
+  const initialBrand = initialParams.get('brand') || 'still_saigon';
+  const initialLead = initialParams.get('lead') || '';
+
+  const [repId, setRepId] = useState(initialRep);
+  const [salesPin, setSalesPin] = useState(
+    () => (typeof window !== 'undefined' ? localStorage.getItem('ru_sales_pin') || '8888' : '8888')
+  );
+  const [soundEnabled, setSoundEnabled] = useState(
+    () => (typeof window !== 'undefined' ? localStorage.getItem('ru_sales_sound') !== '0' : true)
+  );
+
+  const [activeBrandId, setActiveBrandId] = useState(initialBrand);
+  const [activeTab, setActiveTab] = useState(initialLead ? 'inbox' : 'catalog');
   const [attributionScope, setAttributionScope] = useState('brand');
   const [overview, setOverview] = useState(null);
-  const [selectedLeadId, setSelectedLeadId] = useState('');
+  const [selectedLeadId, setSelectedLeadId] = useState(initialLead);
   const [initialPromoSku, setInitialPromoSku] = useState('');
+
   const [showQrModal, setShowQrModal] = useState(false);
+  const [qrModalTab, setQrModalTab] = useState('customer');
+  const [showCustomModal, setShowCustomModal] = useState(false);
+
+  const [customBrandForm, setCustomBrandForm] = useState({
+    brandName: '',
+    industryArchetype: 'SERVICE_SLOT',
+    websiteUrl: '',
+    address: '',
+    hotline: '',
+    rawTextOrMenu: ''
+  });
+  const [creatingCustomBrand, setCreatingCustomBrand] = useState(false);
+  const [customBrandError, setCustomBrandError] = useState('');
+
   const [loading, setLoading] = useState(true);
   const [resetting, setResetting] = useState(false);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [realtimeTick, setRealtimeTick] = useState(0);
+  const [liveToast, setLiveToast] = useState(null);
+  const [copiedKey, setCopiedKey] = useState('');
 
-  async function loadOverview(brandOverride, scopeOverride, selectLeadOverride) {
-    const bId = brandOverride || activeBrandId;
-    const sc = scopeOverride || attributionScope;
-    const res = await fetch(apiUrl(`/api/overview?brand=${encodeURIComponent(bId)}&scope=${encodeURIComponent(sc)}`));
-    const data = await res.json();
-    setOverview(data);
-    setLoading(false);
+  const latestRef = useRef({
+    repId,
+    activeBrandId,
+    attributionScope,
+    selectedLeadId,
+    soundEnabled
+  });
+  latestRef.current = {
+    repId,
+    activeBrandId,
+    attributionScope,
+    selectedLeadId,
+    soundEnabled
+  };
 
-    if (selectLeadOverride) {
-      setSelectedLeadId(selectLeadOverride);
-    } else if (!selectedLeadId || !data.leads?.some((l) => l.lead_id === selectedLeadId)) {
-      setSelectedLeadId(data.leads?.[0]?.lead_id || '');
+  function handleSavePin(nextPin) {
+    setSalesPin(nextPin);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('ru_sales_pin', nextPin);
     }
-    return data;
   }
 
-  // Handle ?sim_cid=... redirect from /go on initial load
+  function handleToggleSound() {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('ru_sales_sound', next ? '1' : '0');
+    }
+    if (next) playSalesChime();
+  }
+
+  function syncUrlRep(nextRepId) {
+    if (typeof window === 'undefined') return;
+    localStorage.setItem('ru_sales_rep', nextRepId);
+    const url = new URL(window.location.href);
+    url.searchParams.set('rep', nextRepId);
+    url.searchParams.delete('sim_cid');
+    window.history.replaceState({}, '', url.pathname + url.search);
+  }
+
+  async function loadOverview(
+    nextRepId = repId,
+    brandId = activeBrandId,
+    scope = attributionScope,
+    keepLeadId = selectedLeadId,
+    options = {}
+  ) {
+    const { silent = false } = options;
+    if (!silent) setLoading((prev) => (overview ? prev : true));
+    try {
+      const qs = new URLSearchParams({
+        rep: cleanRepId(nextRepId),
+        brand: brandId || '',
+        scope: scope || 'brand'
+      });
+      const res = await fetch(apiUrl(`/api/overview?${qs.toString()}`));
+      const data = await res.json();
+      setOverview(data);
+
+      const resolvedBrandId = data.activeBrand?.id || brandId;
+      if (resolvedBrandId && resolvedBrandId !== activeBrandId) {
+        setActiveBrandId(resolvedBrandId);
+      }
+
+      if (data.leads && data.leads.length > 0) {
+        const stillExists = keepLeadId && data.leads.some((l) => l.lead_id === keepLeadId);
+        if (stillExists) {
+          setSelectedLeadId(keepLeadId);
+        } else if (!silent || !keepLeadId) {
+          setSelectedLeadId(data.leads[0].lead_id);
+        }
+      } else {
+        setSelectedLeadId('');
+      }
+      return data;
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }
+
+  // Mount: check sim_cid or deep-link lead
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const simCid = params.get('sim_cid');
-    const urlBrand = params.get('brand') || 'still_saigon';
-    const urlPlatform = params.get('platform') || 'telegram';
+    const urlBrand = params.get('brand');
+    const urlLead = params.get('lead');
+    const urlRep = cleanRepId(params.get('rep') || initialRep);
+
+    syncUrlRep(urlRep);
 
     if (simCid) {
-      setActiveBrandId(urlBrand);
       fetch(apiUrl('/api/inbox/sim-start'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          brandId: urlBrand,
-          platform: urlPlatform,
+          repId: urlRep,
           clickId: simCid,
-          fullName: `Khách từ UTM (${simCid.slice(0, 8)})`
+          platform: 'telegram',
+          chatMode: 'BOT_AUTO'
         })
       })
         .then((r) => r.json())
-        .then(async (d) => {
-          window.history.replaceState({}, '', window.location.pathname);
-          await loadOverview(urlBrand, attributionScope, d.lead?.lead_id);
+        .then((data) => {
+          const targetBrand = data?.lead?.brand_id || urlBrand || activeBrandId;
+          const targetLead = data?.lead?.lead_id || '';
+          setActiveBrandId(targetBrand);
+          setSelectedLeadId(targetLead);
           setActiveTab('inbox');
+          return loadOverview(urlRep, targetBrand, attributionScope, targetLead);
         })
-        .catch(() => loadOverview(urlBrand, attributionScope));
+        .catch(() => loadOverview(urlRep, urlBrand || activeBrandId, attributionScope, urlLead));
     } else {
-      loadOverview(activeBrandId, attributionScope);
+      loadOverview(urlRep, urlBrand || activeBrandId, attributionScope, urlLead);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Reload when brand or attribution scope changes
+  // Realtime SSE stream per rep workspace
   useEffect(() => {
-    loadOverview(activeBrandId, attributionScope);
-  }, [activeBrandId, attributionScope]);
+    const cleanRep = cleanRepId(repId);
+    const es = new EventSource(apiUrl(`/api/events?rep=${encodeURIComponent(cleanRep)}`));
 
-  // Light polling when viewing Live Inbox (for real Telegram messages)
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+
+    es.onmessage = (msgEvent) => {
+      try {
+        const evt = JSON.parse(msgEvent.data || '{}');
+        if (!evt.type || evt.type === 'connected') {
+          setSseConnected(true);
+          return;
+        }
+
+        setRealtimeTick((t) => t + 1);
+        const cur = latestRef.current;
+        loadOverview(cur.repId, cur.activeBrandId, cur.attributionScope, cur.selectedLeadId, { silent: true });
+
+        if (evt.type === 'inbox_update') {
+          const shouldAlert =
+            evt.eventKind === 'customer' ||
+            evt.eventKind === 'booking' ||
+            evt.eventKind === 'deposit';
+
+          if (shouldAlert && cur.soundEnabled) {
+            playSalesChime();
+          }
+
+          if (evt.eventKind !== 'bot') {
+            setLiveToast({
+              id: Date.now(),
+              leadId: evt.leadId,
+              brandId: evt.brandId,
+              fullName: evt.fullName || 'Khách hàng',
+              eventKind: evt.eventKind,
+              summary: evt.summary || '',
+              isSimulated: evt.isSimulated
+            });
+          }
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    };
+
+    return () => {
+      setSseConnected(false);
+      es.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repId]);
+
   useEffect(() => {
-    if (activeTab !== 'inbox') return undefined;
-    const timer = setInterval(() => {
-      loadOverview(activeBrandId, attributionScope, selectedLeadId);
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [activeTab, activeBrandId, attributionScope, selectedLeadId]);
+    if (!liveToast) return;
+    const timer = setTimeout(() => setLiveToast(null), 9000);
+    return () => clearTimeout(timer);
+  }, [liveToast]);
 
-  async function handleToggleConfirmMode() {
-    if (!overview) return;
-    const nextMode = overview.brandSettings.confirm_mode === 'AUTO_INVENTORY' ? 'STAFF_APPROVAL' : 'AUTO_INVENTORY';
-    await fetch(apiUrl(`/api/brands/${activeBrandId}/settings`), {
+  async function handleSelectRep(nextRepRaw) {
+    const nextRep = cleanRepId(nextRepRaw);
+    setRepId(nextRep);
+    syncUrlRep(nextRep);
+    setLiveToast(null);
+    await loadOverview(nextRep, activeBrandId, attributionScope, '');
+  }
+
+  async function handlePromptNewRep() {
+    const raw = window.prompt('Nhập tên workspace Sales mới (chỉ chữ thường & số, vd: minh, team_hn):');
+    if (!raw) return;
+    await handleSelectRep(raw);
+  }
+
+  async function handleSelectBrand(brandId) {
+    setActiveBrandId(brandId);
+    setInitialPromoSku('');
+    await loadOverview(repId, brandId, attributionScope, '');
+  }
+
+  async function handleChangeScope(scope) {
+    setAttributionScope(scope);
+    await loadOverview(repId, activeBrandId, scope, selectedLeadId);
+  }
+
+  async function handleUpdateBrandSettings(patch) {
+    if (!overview?.activeBrand) return;
+    await fetch(apiUrl(`/api/brands/${encodeURIComponent(overview.activeBrand.id)}/settings`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ confirmMode: nextMode })
+      body: JSON.stringify({ repId, ...patch })
     });
-    await loadOverview(activeBrandId, attributionScope);
+    await loadOverview(repId, overview.activeBrand.id, attributionScope, selectedLeadId);
   }
 
-  async function handleSetDefaultBotBrand() {
-    await fetch(apiUrl(`/api/brands/${activeBrandId}/settings`), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isDefaultBotBrand: true })
-    });
-    await loadOverview(activeBrandId, attributionScope);
+  async function handleQuickPromo(skuCode) {
+    setInitialPromoSku(skuCode);
+    setActiveTab('flows');
   }
 
-  async function handleResetDemo() {
-    setResetting(true);
-    try {
-      await fetch(apiUrl('/api/demo/reset'), { method: 'POST' });
-      const data = await loadOverview(activeBrandId, attributionScope);
-      setSelectedLeadId(data.leads?.[0]?.lead_id || '');
-    } finally {
-      setResetting(false);
-    }
-  }
-
-  async function handleSimulateClickId({ clickId, skuCode = '', fullName = 'Khách test mới', platform = 'telegram' }) {
+  async function handleStartChatWithSku(skuCode) {
     const res = await fetch(apiUrl('/api/inbox/sim-start'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        repId,
         brandId: activeBrandId,
-        platform,
+        platform: 'telegram',
+        chatMode: 'BOT_AUTO',
+        fullName: `Khách hỏi ${skuCode}`,
+        skuCode
+      })
+    });
+    const data = await res.json();
+    if (data.ok && data.lead) {
+      await loadOverview(repId, activeBrandId, attributionScope, data.lead.lead_id);
+      setSelectedLeadId(data.lead.lead_id);
+      setActiveTab('inbox');
+    }
+  }
+
+  async function handleSimulateClickId({ clickId, skuCode, fullName }) {
+    const res = await fetch(apiUrl('/api/inbox/sim-start'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        repId,
+        brandId: activeBrandId,
+        platform: 'telegram',
+        chatMode: 'BOT_AUTO',
         clickId,
         skuCode,
         fullName
@@ -137,250 +368,794 @@ export default function App() {
     });
     const data = await res.json();
     if (data.ok && data.lead) {
-      await loadOverview(activeBrandId, attributionScope, data.lead.lead_id);
+      await loadOverview(repId, activeBrandId, attributionScope, data.lead.lead_id);
+      setSelectedLeadId(data.lead.lead_id);
       setActiveTab('inbox');
     }
   }
 
-  async function handleStartChatWithSku(skuCode) {
-    await handleSimulateClickId({
-      skuCode,
-      fullName: `Khách hỏi ${skuCode}`,
-      platform: 'telegram'
-    });
-  }
-
-  function handleQuickPromo(skuCode) {
-    setInitialPromoSku(skuCode);
-    setActiveTab('flows');
-  }
-
-  function handleOpenLeadThread(leadId) {
+  async function handleOpenLeadThread(leadId, targetBrandId = '') {
+    if (targetBrandId && targetBrandId !== activeBrandId) {
+      setActiveBrandId(targetBrandId);
+      await loadOverview(repId, targetBrandId, attributionScope, leadId);
+    }
     setSelectedLeadId(leadId);
     setActiveTab('inbox');
   }
 
-  if (loading || !overview) {
+  async function handleCreateCustomBrand(e) {
+    e.preventDefault();
+    if (!customBrandForm.brandName.trim()) {
+      setCustomBrandError('Vui lòng nhập tên thương hiệu của khách hàng.');
+      return;
+    }
+    setCreatingCustomBrand(true);
+    setCustomBrandError('');
+    try {
+      const res = await fetch(apiUrl('/api/brands/custom'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repId,
+          ...customBrandForm
+        })
+      });
+      const data = await res.json();
+      if (data.ok && data.brand) {
+        setShowCustomModal(false);
+        setCustomBrandForm({
+          brandName: '',
+          industryArchetype: 'SERVICE_SLOT',
+          websiteUrl: '',
+          address: '',
+          hotline: '',
+          rawTextOrMenu: ''
+        });
+        setActiveBrandId(data.brand.id);
+        setActiveTab('catalog');
+        await loadOverview(repId, data.brand.id, attributionScope, '');
+      } else {
+        setCustomBrandError(data.error || 'Không tạo được brand mới');
+      }
+    } catch (err) {
+      setCustomBrandError(err.message || 'Lỗi kết nối server');
+    } finally {
+      setCreatingCustomBrand(false);
+    }
+  }
+
+  async function handleDeleteCustomBrand(e, brand) {
+    e.stopPropagation();
+    if (!window.confirm(`Xoá thương hiệu custom "${brand.name}" khỏi workspace ${repId}?`)) return;
+    let pinToUse = salesPin;
+    const sendDelete = async (pin) =>
+      fetch(apiUrl(`/api/brands/custom/${encodeURIComponent(brand.id)}`), {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sales-Pin': pin
+        },
+        body: JSON.stringify({ repId, pin })
+      });
+
+    let res = await sendDelete(pinToUse);
+    if (res.status === 403) {
+      const entered = window.prompt('Nhập mã PIN Sales (mặc định 8888) để xoá brand:', salesPin);
+      if (!entered) return;
+      pinToUse = entered.trim();
+      handleSavePin(pinToUse);
+      res = await sendDelete(pinToUse);
+    }
+    const data = await res.json();
+    if (data.ok) {
+      const fallbackBrand = brand.id === activeBrandId ? 'still_saigon' : activeBrandId;
+      setActiveBrandId(fallbackBrand);
+      await loadOverview(repId, fallbackBrand, attributionScope, '');
+    } else {
+      window.alert(data.error || 'Không xoá được brand');
+    }
+  }
+
+  async function handleResetDemo() {
+    if (!window.confirm(`Reset toàn bộ dữ liệu mẫu cho riêng workspace "${repId}"? (Các workspace khác không bị ảnh hưởng)`)) {
+      return;
+    }
+    setResetting(true);
+    try {
+      let pinToUse = salesPin;
+      const sendReset = async (pin) =>
+        fetch(apiUrl('/api/demo/reset'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Sales-Pin': pin
+          },
+          body: JSON.stringify({ repId, pin })
+        });
+
+      let res = await sendReset(pinToUse);
+      if (res.status === 403) {
+        const entered = window.prompt('Mã PIN chưa khớp. Nhập mã PIN Sales (mặc định 8888) để Reset:', salesPin);
+        if (!entered) return;
+        pinToUse = entered.trim();
+        handleSavePin(pinToUse);
+        res = await sendReset(pinToUse);
+      }
+
+      const data = await res.json();
+      if (!data.ok) {
+        window.alert(data.error || 'Reset thất bại');
+        return;
+      }
+      await loadOverview(repId, activeBrandId, attributionScope, '');
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  function copyValue(key, value) {
+    if (!value) return;
+    navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(''), 1800);
+  }
+
+  if (loading && !overview) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-50 text-sm text-zinc-500">
-        Đang tải dữ liệu Sales Demo 5 ngành VN...
+      <div className="min-h-screen flex items-center justify-center bg-zinc-50 text-sm text-zinc-600">
+        Đang tải Sales Cockpit V2 (5 ngành + Custom Brand 60s + VietQR + Realtime SSE)...
       </div>
     );
   }
 
-  const { brands, activeBrand, brandSettings, botInfo, kpis } = overview;
-  const isAutoConfirm = brandSettings.confirm_mode === 'AUTO_INVENTORY';
+  const {
+    brands = [],
+    activeBrand,
+    brandSettings,
+    botInfo,
+    repSession,
+    repSessions = [],
+    kpis,
+    leads = [],
+    bookings = [],
+    byFlow = [],
+    byUtmSource = [],
+    skuInventoryToday = [],
+    promoPosts = [],
+    radarOpportunities = [],
+    nurtureLogs = []
+  } = overview || {};
+
+  const attentionCount = leads.filter(
+    (l) => l.chat_mode === 'BOT_TO_STAFF' || l.chat_mode === 'STAFF_1ON1'
+  ).length;
+
+  const repOptions = Array.from(
+    new Set([
+      'main',
+      'cuong',
+      'tony',
+      repId,
+      ...repSessions.map((r) => r.rep_id).filter(Boolean)
+    ])
+  );
+
+  const depositEnabled = Boolean(brandSettings?.require_deposit);
+  const depositPercent = Number(brandSettings?.deposit_percent || 30);
+  const isSalesLinked = Boolean(repSession?.sales_telegram_chat_id);
+  const salesPairingLink = botInfo?.hasRealBot && botInfo?.botUsername
+    ? `https://t.me/${botInfo.botUsername}?start=saleslink_${repId}_${salesPin}`
+    : '';
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-950">
-      {/* TOP BAR */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-sm">
-              BZ
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-bold text-base tracking-tight">Busynezz Sales Demo — Đa Ngành VN</h1>
-                <Badge variant={botInfo.hasRealBot ? 'success' : 'secondary'}>
-                  <Bot className="w-3 h-3" />
-                  {botInfo.hasRealBot ? `LIVE @${botInfo.botUsername}` : 'Telegram / Zalo / WhatsApp Simulator'}
-                </Badge>
-                {botInfo.hasLlmKey && <Badge variant="info">Gemini/AI Active</Badge>}
-              </div>
-              <p className="text-xs text-zinc-500">
-                5 bộ dump data chuẩn Business VN • Full 3 luồng thu hút • 3 kịch bản chat • UTM Attribution chốt lịch
-              </p>
-            </div>
+      {/* Live Toast from SSE */}
+      {liveToast && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-zinc-800 bg-zinc-950 text-white shadow-xl p-3.5 flex items-start gap-3">
+          <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+            <BellRing className="w-4 h-4" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" onClick={handleToggleConfirmMode}>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {isAutoConfirm ? 'Chế độ: Tự chốt theo kho' : 'Chế độ: Chờ nhân viên duyệt'}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setShowQrModal(true)}>
-              <QrCode className="w-3.5 h-3.5" />
-              QR Test Bot
-            </Button>
-            <a href={botInfo.promoUrl} target="_blank" rel="noreferrer">
-              <Button size="sm" variant="outline">
-                <ExternalLink className="w-3.5 h-3.5" />
-                Landing /promo
+          <div className="flex-1 min-w-0 text-xs space-y-1">
+            <div className="font-semibold flex items-center gap-1.5">
+              <span>
+                {liveToast.eventKind === 'deposit'
+                  ? '💸 Có giao dịch cọc VietQR!'
+                  : liveToast.eventKind === 'booking'
+                    ? '🎟️ Có lịch đặt mới!'
+                    : '💬 Tin nhắn khách mới'}
+              </span>
+              {liveToast.isSimulated === 0 && (
+                <Badge variant="success" className="text-[9px] px-1 py-0">Live TG</Badge>
+              )}
+            </div>
+            <div className="text-zinc-300 truncate">
+              <strong>{liveToast.fullName}</strong>: {liveToast.summary}
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                size="sm"
+                className="h-6 px-2 text-[11px] bg-white text-zinc-950 hover:bg-zinc-200"
+                onClick={() => {
+                  handleOpenLeadThread(liveToast.leadId, liveToast.brandId);
+                  setLiveToast(null);
+                }}
+              >
+                Mở hội thoại ngay
               </Button>
-            </a>
-            <Button size="sm" variant="ghost" onClick={handleResetDemo} disabled={resetting}>
-              <RotateCcw className="w-3.5 h-3.5" />
-              {resetting ? 'Đang reset...' : 'Reset mẫu'}
-            </Button>
+              <button
+                type="button"
+                className="text-[11px] text-zinc-400 hover:text-white"
+                onClick={() => setLiveToast(null)}
+              >
+                Đóng
+              </button>
+            </div>
           </div>
         </div>
+      )}
 
-        {/* 5-BRAND INDUSTRY SWITCHER */}
-        <div className="border-t border-zinc-100 bg-zinc-50/80">
-          <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2 overflow-x-auto">
-            {brands.map((b) => {
-              const active = b.id === activeBrand.id;
-              return (
+      {/* Top Header */}
+      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-sm">
+                RB
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-base font-bold tracking-tight">RuBooking — Sales Weapon V2</h1>
+                  {botInfo?.hasRealBot ? (
+                    <Badge variant="success" className="text-[11px]">
+                      Live Bot: @{botInfo.botUsername}
+                    </Badge>
+                  ) : (
+                    <Badge variant="secondary" className="text-[11px]">
+                      Offline Simulator Mode
+                    </Badge>
+                  )}
+                  <Badge variant={sseConnected ? 'info' : 'outline'} className="text-[11px] gap-1">
+                    <Radio className={`w-3 h-3 ${sseConnected ? 'animate-pulse text-sky-600' : ''}`} />
+                    {sseConnected ? 'Live SSE' : 'Connecting...'}
+                  </Badge>
+                </div>
+                <p className="text-xs text-zinc-500">
+                  Demo đa ngành VN · UTM Attribution · Thu cọc VietQR · Custom Brand 60s · Cảnh báo Telegram 1-1
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Workspace / Rep Selector */}
+              <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1">
+                <UserCheck className="w-3.5 h-3.5 text-zinc-500" />
+                <span className="text-[11px] text-zinc-500 hidden sm:inline">Workspace:</span>
+                <Select
+                  value={repId}
+                  onChange={(e) => handleSelectRep(e.target.value)}
+                  className="h-7 text-xs border-0 bg-transparent px-1 py-0 font-semibold focus-visible:ring-0"
+                >
+                  {repOptions.map((r) => (
+                    <option key={r} value={r}>
+                      {r === 'main' ? 'Văn phòng (main)' : r === 'cuong' ? 'Anh Cường (cuong)' : r}
+                    </option>
+                  ))}
+                </Select>
                 <button
+                  type="button"
+                  title="Tạo workspace Sales mới"
+                  onClick={handlePromptNewRep}
+                  className="p-1 rounded hover:bg-zinc-200 text-zinc-600"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleToggleSound}
+                title={soundEnabled ? 'Đang bật âm báo tin mới' : 'Đang tắt âm báo'}
+              >
+                {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-600" /> : <VolumeX className="w-3.5 h-3.5 text-zinc-400" />}
+              </Button>
+
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100"
+                onClick={() => setShowCustomModal(true)}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Tạo Brand Khách (60s)
+              </Button>
+
+              <Button
+                size="sm"
+                variant={isSalesLinked ? 'outline' : 'secondary'}
+                onClick={() => {
+                  setQrModalTab(isSalesLinked ? 'customer' : 'sales_pair');
+                  setShowQrModal(true);
+                }}
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                {isSalesLinked ? 'QR Bot & Paired ✓' : 'Ghép QR Sales Alert'}
+              </Button>
+
+              <Button size="sm" variant="ghost" onClick={handleResetDemo} disabled={resetting} title="Reset workspace hiện tại (cần PIN)">
+                <Lock className="w-3 h-3 mr-1 text-zinc-400" />
+                <RefreshCw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
+                Reset mẫu
+              </Button>
+            </div>
+          </div>
+
+          {/* Brand Switcher */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {brands.map((b) => {
+              const active = b.id === activeBrand?.id;
+              return (
+                <div
                   key={b.id}
-                  onClick={() => {
-                    setActiveBrandId(b.id);
-                    setSelectedLeadId('');
+                  onClick={() => handleSelectBrand(b.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') handleSelectBrand(b.id);
                   }}
-                  className={`shrink-0 rounded-lg border px-3 py-1.5 text-left transition-all cursor-pointer ${
+                  className={`relative text-left rounded-lg border px-3 py-2 transition-all cursor-pointer ${
                     active
-                      ? 'border-zinc-900 bg-zinc-900 text-white shadow-xs'
-                      : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-100'
+                      ? 'border-zinc-900 bg-zinc-900 text-white shadow-sm'
+                      : 'border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-900'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] opacity-75">{b.order}.</span>
-                    <span className="text-xs font-semibold">{b.shortName}</span>
-                    {b.id === 'still_saigon' && (
-                      <span
-                        className={`rounded px-1.5 py-0.2 text-[9.5px] font-semibold ${
-                          active ? 'bg-emerald-500 text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        }`}
-                      >
-                        Flagship
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-semibold truncate">{b.icon} {b.shortName}</span>
+                    {b.isCustom ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Badge variant={active ? 'secondary' : 'violet'} className="text-[9px] px-1 py-0">
+                          Custom
+                        </Badge>
+                        <button
+                          type="button"
+                          title="Xoá custom brand"
+                          onClick={(e) => handleDeleteCustomBrand(e, b)}
+                          className={`p-0.5 rounded ${active ? 'text-zinc-300 hover:text-red-300' : 'text-zinc-400 hover:text-red-600'}`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className={`text-[10px] shrink-0 ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                        {b.skus.length} SKU
                       </span>
                     )}
                   </div>
-                  <div className={`text-[10.5px] ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
-                    {b.industry.replace(/^\d+\.\s*/, '')}
+                  <div className={`text-[11px] truncate mt-0.5 ${active ? 'text-zinc-300' : 'text-zinc-500'}`}>
+                    {b.industryLabel}
                   </div>
-                </button>
+                </div>
               );
             })}
-          </div>
-        </div>
-
-        {/* 4 MAIN NAVIGATION TABS */}
-        <div className="border-t border-zinc-200 bg-white">
-          <div className="max-w-7xl mx-auto px-4 flex items-center gap-1 overflow-x-auto">
-            {[
-              { id: 'catalog', label: '1. Catalog & Kho/Lịch trống', icon: Layers },
-              { id: 'flows', label: '2. 3 Luồng Kéo & Chăm Khách', icon: Workflow },
-              { id: 'inbox', label: `3. Live Inbox & Đa Kênh (${overview.leads?.length || 0})`, icon: MessageSquare },
-              { id: 'attribution', label: `4. UTM Attribution (${kpis.confirmedBookingsCount} chốt)`, icon: BarChart3 }
-            ].map((t) => {
-              const Icon = t.icon;
-              const isActive = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setActiveTab(t.id)}
-                  className={`shrink-0 flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'border-zinc-900 text-zinc-950'
-                      : 'border-transparent text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {t.label}
-                </button>
-              );
-            })}
-            <button
-              onClick={() => loadOverview(activeBrandId, attributionScope, selectedLeadId)}
-              className="ml-auto text-xs text-zinc-500 hover:text-zinc-900 flex items-center gap-1 px-2 py-1 cursor-pointer"
-              title="Làm mới dữ liệu"
-            >
-              <RefreshCw className="w-3 h-3" /> Làm mới
-            </button>
           </div>
         </div>
       </header>
 
-      {/* MAIN CONTENT */}
-      <main className="max-w-7xl mx-auto px-4 py-6">
-        {activeTab === 'catalog' && (
+      {/* Brand Context Strip + Navigation Tabs */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
+        {activeBrand && brandSettings && (
+          <Card>
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-lg">{activeBrand.icon}</span>
+                  <span className="font-semibold text-sm">{activeBrand.name}</span>
+                  <Badge variant="outline" className="text-[11px]">{activeBrand.archetype}</Badge>
+                  {activeBrand.isCustom && (
+                    <Badge variant="violet" className="text-[11px]">Brand Khách hàng (60s)</Badge>
+                  )}
+                  {brandSettings.is_default_bot_brand === 1 ? (
+                    <Badge variant="success" className="text-[11px]">Bot mặc định đang tiếp</Badge>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={() => handleUpdateBrandSettings({ isDefaultBotBrand: 1 })}
+                    >
+                      Đặt làm mặc định cho @{botInfo?.botUsername || 'Bot'}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-500 truncate">
+                  {activeBrand.description}
+                  {activeBrand.address ? ` · ${activeBrand.address}` : ''}
+                  {activeBrand.hotline ? ` · Hotline ${activeBrand.hotline}` : ''}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                {/* Approval Mode Switch */}
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-zinc-500">Chốt đơn:</span>
+                  <Button
+                    size="sm"
+                    variant={brandSettings.confirm_mode === 'AUTO_CONFIRM' ? 'default' : 'outline'}
+                    className="h-7 text-xs"
+                    onClick={() =>
+                      handleUpdateBrandSettings({
+                        confirmMode: brandSettings.confirm_mode === 'AUTO_CONFIRM' ? 'STAFF_APPROVAL' : 'AUTO_CONFIRM'
+                      })
+                    }
+                  >
+                    {brandSettings.confirm_mode === 'AUTO_CONFIRM' ? 'Tự động (Auto)' : 'Chờ Staff duyệt'}
+                  </Button>
+                </div>
+
+                {/* VietQR Deposit Toggle */}
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-zinc-500">Cọc VietQR:</span>
+                  <Button
+                    size="sm"
+                    variant={depositEnabled ? 'default' : 'outline'}
+                    className={`h-7 text-xs ${depositEnabled ? 'bg-emerald-700 hover:bg-emerald-800 text-white' : ''}`}
+                    onClick={() =>
+                      handleUpdateBrandSettings({
+                        requireDeposit: depositEnabled ? 0 : 1
+                      })
+                    }
+                  >
+                    <Wallet className="w-3 h-3 mr-1" />
+                    {depositEnabled ? `Bật (${depositPercent}%)` : 'Đang tắt'}
+                  </Button>
+                </div>
+
+                <Separator className="hidden sm:block w-px h-6" />
+
+                {/* Quick KPI Strip */}
+                {kpis && (
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <div>
+                      <div className="text-zinc-500">Click UTM</div>
+                      <div className="font-bold tabular-nums">{kpis.totalClicks}</div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-500">Hội thoại</div>
+                      <div className="font-bold tabular-nums">{kpis.totalLeads}</div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-500">Đã chốt lịch</div>
+                      <div className="font-bold text-emerald-700 tabular-nums">{kpis.confirmedBookingsCount}</div>
+                    </div>
+                    <div>
+                      <div className="text-zinc-500">Cọc / Doanh thu</div>
+                      <div className="font-bold tabular-nums">
+                        <span className="text-indigo-700">{kpis.depositPaidCount || 0} cọc</span>
+                        {' · '}
+                        {formatVnd(kpis.confirmedRevenueVnd)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Primary Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant={activeTab === 'catalog' ? 'default' : 'ghost'} size="sm" onClick={() => setActiveTab('catalog')}>
+              <Layers className="w-3.5 h-3.5" />
+              1. Catalog & Kho trống
+            </Button>
+            <Button variant={activeTab === 'flows' ? 'default' : 'ghost'} size="sm" onClick={() => setActiveTab('flows')}>
+              <Sparkles className="w-3.5 h-3.5" />
+              2. 3 Luồng Khách (Inbound / Radar / Nurture)
+            </Button>
+            <Button variant={activeTab === 'inbox' ? 'default' : 'ghost'} size="sm" onClick={() => setActiveTab('inbox')}>
+              <MessageSquare className="w-3.5 h-3.5" />
+              3. Live Inbox & Human Handoff
+              {attentionCount > 0 && (
+                <Badge variant="warning" className="ml-1 text-[10px] px-1.5 py-0">
+                  {attentionCount} cần 1-1
+                </Badge>
+              )}
+            </Button>
+            <Button variant={activeTab === 'attribution' ? 'default' : 'ghost'} size="sm" onClick={() => setActiveTab('attribution')}>
+              <BarChart3 className="w-3.5 h-3.5" />
+              4. Đối soát UTM ({kpis?.confirmedBookingsCount || 0} chốt)
+            </Button>
+          </div>
+        </div>
+
+        {/* Tab Views */}
+        {activeTab === 'catalog' && activeBrand && (
           <CatalogTab
+            repId={repId}
             activeBrand={activeBrand}
-            skuInventoryToday={overview.skuInventoryToday}
+            skuInventoryToday={skuInventoryToday}
             onQuickPromo={handleQuickPromo}
             onStartChatWithSku={handleStartChatWithSku}
           />
         )}
 
-        {activeTab === 'flows' && (
+        {activeTab === 'flows' && activeBrand && (
           <FlowsTab
+            repId={repId}
             activeBrand={activeBrand}
-            promoPosts={overview.promoPosts}
-            radarOpportunities={overview.radarOpportunities}
-            leads={overview.leads}
-            nurtureLogs={overview.nurtureLogs}
+            promoPosts={promoPosts}
+            radarOpportunities={radarOpportunities}
+            leads={leads}
+            nurtureLogs={nurtureLogs}
             initialPromoSku={initialPromoSku}
-            onReload={() => loadOverview(activeBrandId, attributionScope, selectedLeadId)}
+            onReload={() => loadOverview(repId, activeBrandId, attributionScope, selectedLeadId)}
             onSimulateClickId={handleSimulateClickId}
             onOpenLeadThread={handleOpenLeadThread}
           />
         )}
 
-        {activeTab === 'inbox' && (
+        {activeTab === 'inbox' && activeBrand && (
           <InboxTab
+            repId={repId}
+            salesPin={salesPin}
+            realtimeTick={realtimeTick}
             activeBrand={activeBrand}
-            leads={overview.leads}
+            leads={leads}
             selectedLeadId={selectedLeadId}
-            onSelectLead={(id) => setSelectedLeadId(id)}
+            onSelectLead={setSelectedLeadId}
             botInfo={botInfo}
-            onReloadOverview={(id) => loadOverview(activeBrandId, attributionScope, id || selectedLeadId)}
+            onReloadOverview={(keepLeadId) =>
+              loadOverview(repId, activeBrandId, attributionScope, keepLeadId || selectedLeadId)
+            }
           />
         )}
 
-        {activeTab === 'attribution' && (
+        {activeTab === 'attribution' && activeBrand && (
           <AttributionTab
+            repId={repId}
+            salesPin={salesPin}
             brands={brands}
             activeBrand={activeBrand}
             scope={attributionScope}
-            onChangeScope={(sc) => setAttributionScope(sc)}
-            kpis={overview.kpis}
-            byFlow={overview.byFlow}
-            byUtmSource={overview.byUtmSource}
-            bookings={overview.bookings}
+            onChangeScope={handleChangeScope}
+            kpis={kpis}
+            byFlow={byFlow}
+            byUtmSource={byUtmSource}
+            bookings={bookings}
             onOpenLeadThread={handleOpenLeadThread}
           />
         )}
-      </main>
+      </div>
 
-      {/* QR TEST BOT MODAL */}
-      {showQrModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <Card className="max-w-md w-full">
-            <CardContent className="p-6 space-y-4">
-              <div className="flex items-start justify-between">
+      {/* Create Custom Brand Modal (60s Live Pitch) */}
+      {showCustomModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowCustomModal(false)}>
+          <Card className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+            <CardHeader>
+              <CardTitle className="text-base flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-violet-600" />
+                Tạo Brand Khách Hàng Trong 60 Giây (Workspace: {repId})
+              </CardTitle>
+              <CardDescription>
+                Dán URL website hoặc menu/bảng giá của khách đang ngồi đối diện — Gemini sẽ bóc tách thành tối đa 6 SKU để bot chat & chốt đơn ngay lập tức.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleCreateCustomBrand} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-medium text-zinc-700">Tên thương hiệu *</label>
+                    <Input
+                      value={customBrandForm.brandName}
+                      onChange={(e) => setCustomBrandForm((s) => ({ ...s, brandName: e.target.value }))}
+                      placeholder="VD: Nha Khoa Paris Q3"
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-zinc-700">Loại hình chốt lịch</label>
+                    <Select
+                      value={customBrandForm.industryArchetype}
+                      onChange={(e) => setCustomBrandForm((s) => ({ ...s, industryArchetype: e.target.value }))}
+                      className="mt-1"
+                    >
+                      <option value="SERVICE_SLOT">Dịch vụ theo giờ (Spa / Nha khoa / Salon)</option>
+                      <option value="ROOM_NIGHT">Lưu trú qua đêm (Hotel / Villa / Homestay)</option>
+                      <option value="VIEWING_APPT">Lịch hẹn 1-1 (BĐS / Showroom / Tư vấn)</option>
+                    </Select>
+                  </div>
+                </div>
+
                 <div>
-                  <h3 className="font-bold text-base">Quét QR Test Trực Tiếp — {activeBrand.shortName}</h3>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    {botInfo.hasRealBot
-                      ? `Bot @${botInfo.botUsername} đang LIVE! Quét để mở thẳng brand này trên Telegram điện thoại.`
-                      : 'Chưa gắn TELEGRAM_BOT_TOKEN — Quét để mở trang /promo trên điện thoại hoặc điền Token vào Coolify Env để chạy Bot thật ngay.'}
-                  </p>
+                  <label className="text-xs font-medium text-zinc-700">Link Website khách hàng (tuỳ chọn)</label>
+                  <Input
+                    value={customBrandForm.websiteUrl}
+                    onChange={(e) => setCustomBrandForm((s) => ({ ...s, websiteUrl: e.target.value }))}
+                    placeholder="https://example.com/bang-gia"
+                    className="mt-1"
+                  />
                 </div>
-                <button onClick={() => setShowQrModal(false)} className="text-zinc-400 hover:text-zinc-900 cursor-pointer">
-                  <X className="w-5 h-5" />
-                </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-medium text-zinc-700">Địa chỉ</label>
+                    <Input
+                      value={customBrandForm.address}
+                      onChange={(e) => setCustomBrandForm((s) => ({ ...s, address: e.target.value }))}
+                      placeholder="120 Nguyễn Đình Chiểu, Q3"
+                      className="mt-1"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-zinc-700">Hotline</label>
+                    <Input
+                      value={customBrandForm.hotline}
+                      onChange={(e) => setCustomBrandForm((s) => ({ ...s, hotline: e.target.value }))}
+                      placeholder="0901 234 567"
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-medium text-zinc-700">Dán Menu / Bảng giá / Danh sách phòng (tuỳ chọn)</label>
+                  <textarea
+                    rows={4}
+                    value={customBrandForm.rawTextOrMenu}
+                    onChange={(e) => setCustomBrandForm((s) => ({ ...s, rawTextOrMenu: e.target.value }))}
+                    placeholder="VD:&#10;- Lấy cao răng công nghệ mới 350k (30 phút)&#10;- Tẩy trắng răng Laser 1.800k (60 phút)&#10;- Dán sứ Veneer Emax 6tr/răng"
+                    className="mt-1 w-full rounded-md border border-zinc-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                  />
+                </div>
+
+                {customBrandError && (
+                  <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+                    {customBrandError}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCustomModal(false)}>
+                    Huỷ
+                  </Button>
+                  <Button type="submit" disabled={creatingCustomBrand}>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {creatingCustomBrand ? 'AI đang bóc tách...' : 'Tạo Brand & Pitch ngay'}
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* QR Demo & Sales Pairing Modal */}
+      {showQrModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" onClick={() => setShowQrModal(false)}>
+          <Card className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-base">QR Kết nối Live & Cảnh báo Sales</CardTitle>
+                <div className="flex gap-1">
+                  <Button
+                    size="sm"
+                    variant={qrModalTab === 'customer' ? 'default' : 'outline'}
+                    className="h-7 text-xs"
+                    onClick={() => setQrModalTab('customer')}
+                  >
+                    <Bot className="w-3 h-3 mr-1" /> Khách quét thử
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={qrModalTab === 'sales_pair' ? 'default' : 'outline'}
+                    className="h-7 text-xs"
+                    onClick={() => setQrModalTab('sales_pair')}
+                  >
+                    <ShieldCheck className="w-3 h-3 mr-1" /> Ghép Telegram Sales
+                  </Button>
+                </div>
               </div>
-              {botInfo.botQrDataUrl && (
-                <div className="flex justify-center p-4 bg-zinc-50 rounded-xl border border-zinc-200">
-                  <img src={botInfo.botQrDataUrl} alt="QR Code" className="w-48 h-48" />
-                </div>
+              <CardDescription>
+                {qrModalTab === 'customer'
+                  ? `Cho khách quét để chat trực tiếp với @${botInfo?.botUsername || 'BusynezzBookingBot'} cho ${activeBrand?.name} (Workspace: ${repId}).`
+                  : `Ghép Telegram cá nhân của bạn vào workspace "${repId}" để nhận ping ngay khi khách nhắn 1-1, xin gặp người thật, chốt lịch hoặc nổ cọc VietQR.`}
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              {qrModalTab === 'customer' ? (
+                <>
+                  {botInfo?.botQrDataUrl && (
+                    <div className="flex justify-center bg-zinc-50 border rounded-lg p-4">
+                      <img src={botInfo.botQrDataUrl} alt="Telegram QR" className="w-48 h-48 rounded" />
+                    </div>
+                  )}
+                  <div className="space-y-2 text-xs">
+                    <div className="font-medium text-zinc-700">1. Deep-link Telegram trực tiếp (gán UTM + Workspace {repId}):</div>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 bg-zinc-100 px-2.5 py-2 rounded truncate">{botInfo?.botDeepLink}</code>
+                      <Button size="sm" variant="outline" onClick={() => copyValue('botDeepLink', botInfo?.botDeepLink)}>
+                        <Copy className="w-3.5 h-3.5" />
+                        {copiedKey === 'botDeepLink' ? 'Đã chép' : 'Copy'}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <div className="font-medium text-zinc-700">2. Link Cầu nối UTM (Telegram thật hoặc Simulator Zalo/WhatsApp):</div>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 bg-zinc-100 px-2.5 py-2 rounded truncate">{botInfo?.promoUrl}</code>
+                      <a href={botInfo?.promoUrl} target="_blank" rel="noreferrer">
+                        <Button size="sm" variant="outline">
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Button>
+                      </a>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="rounded-lg border p-3 text-xs space-y-1.5 bg-zinc-50">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-zinc-700">Trạng thái ghép đôi ({repId}):</span>
+                      {isSalesLinked ? (
+                        <Badge variant="success">
+                          <CheckCircle2 className="w-3 h-3 mr-1" /> Đã ghép Chat ID {repSession.sales_telegram_chat_id}
+                        </Badge>
+                      ) : (
+                        <Badge variant="warning">Chưa ghép Telegram Sales</Badge>
+                      )}
+                    </div>
+                    {isSalesLinked && repSession?.sales_name && (
+                      <div className="text-zinc-600">
+                        Sales đang nhận cảnh báo: <strong>{repSession.sales_name}</strong>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5 text-xs">
+                    <label className="font-medium text-zinc-700">Mã PIN Sales (dùng ghép Telegram, Reset, Xoá brand, mở Lễ tân):</label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={salesPin}
+                        onChange={(e) => handleSavePin(e.target.value)}
+                        placeholder="8888"
+                        className="max-w-[140px] font-mono h-8 text-xs"
+                      />
+                      <span className="text-zinc-500">Mặc định server: <code>8888</code> (nếu không cấu hình biến <code>SALES_PIN</code>)</span>
+                    </div>
+                  </div>
+
+                  {botInfo?.salesLinkQrDataUrl && (
+                    <div className="flex justify-center bg-zinc-50 border rounded-lg p-4">
+                      <img src={botInfo.salesLinkQrDataUrl} alt="Sales Alert QR" className="w-44 h-44 rounded" />
+                    </div>
+                  )}
+
+                  {salesPairingLink ? (
+                    <div className="space-y-2 text-xs">
+                      <div className="font-medium text-zinc-700">Mở link này trên điện thoại của bạn & bấm Start trong Telegram:</div>
+                      <div className="flex items-center gap-2">
+                        <code className="flex-1 bg-zinc-100 px-2.5 py-2 rounded truncate">{salesPairingLink}</code>
+                        <Button size="sm" variant="outline" onClick={() => copyValue('salesLink', salesPairingLink)}>
+                          <Copy className="w-3.5 h-3.5" />
+                          {copiedKey === 'salesLink' ? 'Đã chép' : 'Copy'}
+                        </Button>
+                        <a href={salesPairingLink} target="_blank" rel="noreferrer">
+                          <Button size="sm">Mở TG</Button>
+                        </a>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-3">
+                      Cần cấu hình <code>TELEGRAM_BOT_TOKEN</code> trên server để ghép Telegram Alert thật.
+                    </div>
+                  )}
+                </>
               )}
-              <div className="rounded bg-zinc-100 px-3 py-2 text-xs font-mono break-all text-zinc-700">
-                {botInfo.botDeepLink}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={handleSetDefaultBotBrand}>
-                  <Building2 className="w-3.5 h-3.5" />
-                  {brandSettings.is_default_bot_brand
-                    ? 'Đang là Brand mặc định của Bot'
-                    : 'Đặt làm Brand mặc định khi nhắn /start'}
-                </Button>
-                <a href={botInfo.botDeepLink} target="_blank" rel="noreferrer" className="ml-auto">
-                  <Button size="sm">Mở link</Button>
-                </a>
+
+              <div className="flex justify-end pt-2">
+                <Button onClick={() => setShowQrModal(false)}>Đóng</Button>
               </div>
             </CardContent>
           </Card>
