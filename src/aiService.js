@@ -32,29 +32,54 @@ async function callOptionalLlm(systemPrompt, userPrompt) {
   try {
     if (provider === 'gemini') {
       const apiKey = process.env.GEMINI_API_KEY.trim();
-      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(15000),
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: { temperature: 0.4, maxOutputTokens: 700 }
-          })
+      const primaryModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const attempts = [primaryModel, primaryModel, 'gemini-flash-latest'];
+      for (let i = 0; i < attempts.length; i++) {
+        const attemptModel = attempts[i];
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${attemptModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: AbortSignal.timeout(22000),
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+                generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+              })
+            }
+          );
+          if (!res.ok) {
+            const errBody = (await res.text().catch(() => '')).slice(0, 220);
+            console.warn(`[aiService] Gemini HTTP ${res.status} on ${attemptModel}: ${errBody}`);
+            if ((res.status === 400 || res.status === 403) && attemptModel === attempts[i + 1]) {
+              continue;
+            }
+            if (i < attempts.length - 1) {
+              await new Promise((r) => setTimeout(r, 450));
+            }
+            continue;
+          }
+          const data = await res.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const text = parts
+            .filter((p) => !p.thought && typeof p.text === 'string')
+            .map((p) => p.text)
+            .join('')
+            .trim();
+          if (text) return text;
+          console.warn(
+            `[aiService] Gemini empty text on ${attemptModel}, finishReason=${data?.candidates?.[0]?.finishReason}`
+          );
+        } catch (attemptErr) {
+          console.warn(`[aiService] Gemini error on ${attemptModel}:`, attemptErr.message);
         }
-      );
-      if (!res.ok) return null;
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const text = parts
-        .filter((p) => !p.thought && typeof p.text === 'string')
-        .map((p) => p.text)
-        .join('')
-        .trim();
-      return text || null;
+        if (i < attempts.length - 1) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+      return null;
     }
 
     if (provider === 'openai') {
