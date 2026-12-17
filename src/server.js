@@ -202,37 +202,38 @@ function renderPromoLandingPage(brand, queryParams, originUrl, repId = 'main') {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(brand.name)} — Đặt lịch trực tiếp &amp; Theo dõi UTM</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314161A'/%3E%3Ctext x='16' y='21.5' font-family='serif' font-size='16' font-weight='600' text-anchor='middle' fill='%23FAF9F6'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", -apple-system, sans-serif; background: #F6F8FA; color: #0A2540; padding: 32px 16px 64px; -webkit-font-smoothing: antialiased; }
-    .container { max-width: 1020px; margin: 0 auto; }
-    .tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 24px; }
-    .tab { text-decoration: none; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500; border: 1px solid rgba(10,37,64,0.1); background: #FFFFFF; color: #425466; box-shadow: 0 1px 2px rgba(10,37,64,0.04); transition: all 0.15s ease; }
-    .tab.active { background: #0A2540; color: #FFFFFF; border-color: #0A2540; }
-    .hero-card { background: #FFFFFF; border: 1px solid rgba(10,37,64,0.09); border-radius: 16px; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; box-shadow: 0 2px 6px rgba(10,37,64,0.04), 0 12px 24px -10px rgba(10,37,64,0.07); }
-    .brand-cover { width: 92px; height: 92px; border-radius: 14px; object-fit: cover; border: 1px solid rgba(10,37,64,0.08); shrink: 0; }
-    .brand-monogram { width: 92px; height: 92px; border-radius: 14px; background: #0A2540; color: #FFFFFF; font-family: "Be Vietnam Pro", sans-serif; font-weight: 700; font-size: 28px; display: flex; align-items: center; justify-content: center; }
+    body { font-family: "Inter", -apple-system, sans-serif; background: #F5F4EF; color: #141413; padding: 32px 16px 64px; -webkit-font-smoothing: antialiased; }
+    .container { max-width: 1000px; margin: 0 auto; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-bottom: 24px; }
+    .tab { text-decoration: none; padding: 7px 14px; border-radius: 9999px; font-size: 12.5px; font-weight: 500; border: 1px solid #DAD7CC; background: #FFFFFF; color: #5E5C55; transition: all 0.15s ease; }
+    .tab:hover { border-color: #141413; color: #141413; }
+    .tab.active { background: #141413; color: #F5F4EF; border-color: #141413; }
+    .hero-card { background: #FFFFFF; border: 1px solid #DAD7CC; border-radius: 12px; padding: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+    .brand-cover { width: 92px; height: 92px; border-radius: 12px; object-fit: cover; border: 1px solid #E5E3DC; flex-shrink: 0; }
+    .brand-monogram { width: 92px; height: 92px; border-radius: 12px; background: #141413; color: #F5F4EF; font-family: "Newsreader", Georgia, serif; font-weight: 600; font-size: 30px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
     .hero-meta { flex: 1; min-width: 240px; }
-    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(2,132,199,0.2); background: rgba(2,132,199,0.08); font-size: 12px; font-weight: 600; color: #0369A1; margin-bottom: 10px; }
-    h1 { font-family: "Be Vietnam Pro", "Inter", sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; line-height: 1.2; }
-    .sub { color: #425466; font-size: 14px; line-height: 1.5; margin-bottom: 6px; }
-    .policy { color: #697386; font-size: 12.5px; line-height: 1.45; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-top: 22px; }
-    .card { background: #FFFFFF; border: 1px solid rgba(10,37,64,0.09); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; box-shadow: 0 2px 5px -1px rgba(10,37,64,0.04); }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 9999px; border: 1px solid #DAD7CC; background: #FAF9F6; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 500; color: #2563EB; margin-bottom: 10px; }
+    h1 { font-family: "Newsreader", Georgia, serif; font-size: 34px; font-weight: 500; letter-spacing: -0.02em; margin-bottom: 6px; line-height: 1.15; color: #141413; }
+    .sub { color: #5E5C55; font-size: 13.5px; line-height: 1.5; margin-bottom: 6px; }
+    .policy { color: #5E5C55; font-size: 12.5px; line-height: 1.45; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin-top: 20px; }
+    .card { background: #FFFFFF; border: 1px solid #DAD7CC; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; }
     .sku-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-    .badge { background: #F1F5F9; color: #0A2540; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px; font-family: ui-monospace, monospace; }
-    .stock { font-size: 12px; color: #0F766E; font-weight: 500; }
-    h3 { font-family: "Be Vietnam Pro", sans-serif; font-size: 17px; font-weight: 600; margin-bottom: 6px; }
-    .price { font-size: 20px; font-weight: 700; color: #0A2540; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
-    .price span { font-size: 13px; font-weight: 400; color: #697386; }
-    .desc { font-size: 13.5px; color: #425466; line-height: 1.5; }
+    .badge { background: #F5F4EF; border: 1px solid #E5E3DC; color: #141413; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px; font-family: "JetBrains Mono", ui-monospace, monospace; }
+    .stock { font-size: 11.5px; color: #087868; font-weight: 500; }
+    h3 { font-family: "Be Vietnam Pro", sans-serif; font-size: 16px; font-weight: 600; margin-bottom: 6px; color: #141413; }
+    .price { font-family: "JetBrains Mono", monospace; font-size: 19px; font-weight: 600; color: #141413; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+    .price span { font-family: "Inter", sans-serif; font-size: 12.5px; font-weight: 400; color: #5E5C55; }
+    .desc { font-size: 13px; color: #5E5C55; line-height: 1.5; }
     .btn-group { display: flex; flex-direction: column; gap: 8px; }
-    .btn { display: flex; align-items: center; justify-content: center; text-decoration: none; height: 40px; border-radius: 9px; font-size: 13.5px; font-weight: 600; }
-    .btn.primary { background: #0A2540; color: #FFFFFF; }
-    .btn.outline { background: #FFFFFF; color: #0A2540; border: 1px solid rgba(10,37,64,0.16); }
-    .foot { text-align: center; margin-top: 28px; font-size: 12.5px; color: #697386; }
+    .btn { display: flex; align-items: center; justify-content: center; text-decoration: none; height: 38px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+    .btn.primary { background: #141413; color: #F5F4EF; }
+    .btn.outline { background: #FFFFFF; color: #141413; border: 1px solid #DAD7CC; }
+    .foot { text-align: center; margin-top: 28px; font-size: 12px; color: #5E5C55; font-family: "JetBrains Mono", monospace; }
   </style>
 </head>
 <body>
@@ -241,7 +242,7 @@ function renderPromoLandingPage(brand, queryParams, originUrl, repId = 'main') {
     <div class="hero-card">
       ${coverImgHtml}
       <div class="hero-meta">
-        <div class="pill">${escapeHtml(brand.industryLabel || brand.industry)} · Nguồn: ${escapeHtml(utmSourceDisplay)}</div>
+        <div class="pill">${escapeHtml(brand.industryLabel || brand.industry)} · ${escapeHtml(utmSourceDisplay)}</div>
         <h1>${escapeHtml(brand.name)}</h1>
         <p class="sub">${escapeHtml(brand.tagline)} — ${escapeHtml(brand.address || brand.location)}</p>
         <p class="policy">${escapeHtml(brand.policies)}</p>
@@ -249,7 +250,7 @@ function renderPromoLandingPage(brand, queryParams, originUrl, repId = 'main') {
     </div>
     <div class="grid">${cardsHtml}</div>
     <div class="foot">
-      Hotline: ${escapeHtml(brand.hotline || '1900 8868')} · Liên kết đặt chỗ có theo dõi UTM tự động
+      Hotline: ${escapeHtml(brand.hotline || '1900 8868')} · Liên kết đặt chỗ theo dõi UTM tự động
     </div>
   </div>
 </body>
@@ -288,39 +289,39 @@ async function renderVoucherPage(booking, originUrl) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Thẻ xác nhận #${escapeHtml(booking.ref_code)} — ${escapeHtml(brand.shortName)}</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A2540'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314161A'/%3E%3Ctext x='16' y='21.5' font-family='serif' font-size='16' font-weight='600' text-anchor='middle' fill='%23FAF9F6'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", -apple-system, sans-serif; background: #F1F5F9; color: #0A2540; padding: 28px 16px 48px; display: flex; justify-content: center; -webkit-font-smoothing: antialiased; }
-    .card { background: #FFFFFF; max-width: 440px; width: 100%; border-radius: 18px; border: 1px solid rgba(10,37,64,0.08); overflow: hidden; box-shadow: 0 4px 12px rgba(10,37,64,0.06), 0 20px 36px -16px rgba(10,37,64,0.12); }
-    .head { padding: 22px 24px 18px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #F1F5F9; }
-    .brand-thumb { width: 54px; height: 54px; border-radius: 12px; object-fit: cover; border: 1px solid rgba(10,37,64,0.08); shrink: 0; }
-    .brand-thumb-fallback { width: 54px; height: 54px; border-radius: 12px; background: #0A2540; color: #FFFFFF; font-family: "Be Vietnam Pro", sans-serif; font-weight: 700; font-size: 18px; display: flex; align-items: center; justify-content: center; }
-    .badge { display: inline-block; background: #F1F5F9; color: #475569; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; margin-bottom: 4px; }
-    .head h1 { font-family: "Be Vietnam Pro", sans-serif; font-size: 17px; font-weight: 700; margin-bottom: 2px; line-height: 1.25; }
-    .head p { font-size: 12px; color: #64748B; line-height: 1.4; }
-    .qr-wrap { position: relative; padding: 22px 24px; text-align: center; background: #F8FAFC; border-bottom: 2px dashed #CBD5E1; }
-    .qr-wrap::before, .qr-wrap::after { content: ""; position: absolute; bottom: -9px; width: 16px; height: 16px; border-radius: 50%; background: #F1F5F9; border: 1px solid rgba(10,37,64,0.08); }
+    body { font-family: "Inter", -apple-system, sans-serif; background: #F5F4EF; color: #141413; padding: 28px 16px 48px; display: flex; justify-content: center; -webkit-font-smoothing: antialiased; }
+    .card { background: #FFFFFF; max-width: 440px; width: 100%; border-radius: 12px; border: 1px solid #DAD7CC; overflow: hidden; }
+    .head { padding: 20px 22px 16px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #E5E3DC; }
+    .brand-thumb { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; border: 1px solid #E5E3DC; flex-shrink: 0; }
+    .brand-thumb-fallback { width: 52px; height: 52px; border-radius: 12px; background: #141413; color: #F5F4EF; font-family: "Newsreader", Georgia, serif; font-weight: 600; font-size: 20px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .badge { display: inline-block; background: #F5F4EF; border: 1px solid #E5E3DC; color: #5E5C55; padding: 2px 8px; border-radius: 9999px; font-size: 10.5px; font-weight: 500; margin-bottom: 4px; }
+    .head h1 { font-family: "Newsreader", Georgia, serif; font-size: 20px; font-weight: 500; margin-bottom: 2px; line-height: 1.2; color: #141413; }
+    .head p { font-size: 12px; color: #5E5C55; line-height: 1.4; }
+    .qr-wrap { position: relative; padding: 22px 24px; text-align: center; background: #FAF9F6; border-bottom: 1px dashed #DAD7CC; }
+    .qr-wrap::before, .qr-wrap::after { content: ""; position: absolute; bottom: -9px; width: 16px; height: 16px; border-radius: 50%; background: #F5F4EF; border: 1px solid #DAD7CC; }
     .qr-wrap::before { left: -9px; }
     .qr-wrap::after { right: -9px; }
-    .qr-frame { display: inline-block; padding: 10px; background: #FFFFFF; border: 1px solid rgba(10,37,64,0.08); border-radius: 12px; box-shadow: 0 2px 6px rgba(10,37,64,0.05); }
+    .qr-frame { display: inline-block; padding: 10px; background: #FFFFFF; border: 1px solid #DAD7CC; border-radius: 12px; }
     .qr-frame img { width: 176px; height: 176px; display: block; }
-    .ref { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 17px; font-weight: 700; margin-top: 10px; letter-spacing: -0.02em; }
-    .status { display: inline-block; margin-top: 8px; font-size: 11.5px; font-weight: 600; padding: 4px 12px; border-radius: 999px; border: 1px solid #E2E8F0; }
-    .status.done, .status.ok { background: #ECFDF5; border-color: #A7F3D0; color: #065F46; }
-    .status.warn { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
-    .status.bad { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
-    .vietqr { margin: 16px 24px 0; padding: 14px; border-radius: 12px; border: 1px solid #BAE6FD; background: #F0F9FF; text-align: center; font-size: 12.5px; color: #0C4A6E; }
-    .vietqr img { width: 196px; max-width: 100%; border-radius: 10px; margin: 10px auto; display: block; background: #FFF; padding: 6px; border: 1px solid #BAE6FD; }
-    .vietqr-paid { margin: 16px 24px 0; padding: 10px 14px; border-radius: 10px; border: 1px solid #A7F3D0; background: #ECFDF5; color: #065F46; font-size: 12.5px; font-weight: 600; text-align: center; }
-    .details { padding: 18px 24px; font-size: 13px; }
-    .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #F1F5F9; gap: 12px; }
+    .ref { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 17px; font-weight: 600; margin-top: 10px; letter-spacing: -0.02em; color: #141413; }
+    .status { display: inline-block; margin-top: 8px; font-size: 11px; font-weight: 600; padding: 4px 12px; border-radius: 9999px; border: 1px solid #E5E3DC; }
+    .status.done, .status.ok { background: #FFFFFF; border-color: #DAD7CC; color: #087868; }
+    .status.warn { background: #FEF3C7; border-color: #E5E3DC; color: #92400E; }
+    .status.bad { background: #FEE2E2; border-color: #E5E3DC; color: #B91C1C; }
+    .vietqr { margin: 16px 22px 0; padding: 14px; border-radius: 12px; border: 1px solid #DAD7CC; background: #FAF9F6; text-align: center; font-size: 12.5px; color: #141413; }
+    .vietqr img { width: 196px; max-width: 100%; border-radius: 8px; margin: 10px auto; display: block; background: #FFFFFF; padding: 6px; border: 1px solid #DAD7CC; }
+    .vietqr-paid { margin: 16px 22px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid #DAD7CC; background: #FAF9F6; color: #087868; font-size: 12.5px; font-weight: 600; text-align: center; }
+    .details { padding: 16px 22px; font-size: 13px; }
+    .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #E5E3DC; gap: 12px; }
     .row:last-child { border-bottom: none; }
-    .row span:first-child { color: #64748B; }
-    .row span:last-child { font-weight: 600; text-align: right; color: #0F172A; }
-    .actions { padding: 0 24px 22px; }
-    .btn { display: block; width: 100%; text-align: center; text-decoration: none; height: 42px; line-height: 42px; border-radius: 10px; font-size: 13.5px; font-weight: 600; background: #0A2540; color: #FFFFFF; }
+    .row span:first-child { color: #5E5C55; }
+    .row span:last-child { font-weight: 600; text-align: right; color: #141413; font-variant-numeric: tabular-nums; }
+    .actions { padding: 0 22px 22px; }
+    .btn { display: block; width: 100%; text-align: center; text-decoration: none; height: 40px; line-height: 40px; border-radius: 8px; font-size: 13px; font-weight: 500; background: #141413; color: #F5F4EF; }
   </style>
 </head>
 <body>
@@ -340,14 +341,14 @@ async function renderVoucherPage(booking, originUrl) {
     </div>
     ${vietQr ? `
       <div class="vietqr">
-        <strong>💳 Chuyển khoản đặt cọc VietQR (${escapeHtml(formatVnd(vietQr.amountVnd))})</strong>
+        <strong>Chuyển khoản đặt cọc VietQR (${escapeHtml(formatVnd(vietQr.amountVnd))})</strong>
         <img src="${escapeHtml(vietQr.qrImageUrl)}" alt="VietQR" />
-        <div>Ngân hàng <strong>${escapeHtml(vietQr.bankName)}</strong> • STK: <code>${escapeHtml(vietQr.bankAccount)}</code></div>
+        <div>Ngân hàng <strong>${escapeHtml(vietQr.bankName)}</strong> · STK: <code>${escapeHtml(vietQr.bankAccount)}</code></div>
         <div>Nội dung CK: <code>${escapeHtml(vietQr.transferCode)}</code></div>
       </div>
     ` : ''}
     ${booking.deposit_status === 'DEPOSIT_PAID' ? `
-      <div class="vietqr-paid">💸 Đã nhận cọc VietQR: ${escapeHtml(formatVnd(booking.deposit_paid_vnd))}</div>
+      <div class="vietqr-paid">Đã nhận cọc VietQR: ${escapeHtml(formatVnd(booking.deposit_paid_vnd))}</div>
     ` : ''}
     <div class="details">
       <div class="row"><span>Khách hàng</span><span>${escapeHtml(booking.guest_name)}</span></div>
@@ -380,21 +381,21 @@ function renderTrackPage(booking, originUrl, { authorized = false, token = '', p
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Xác thực Lễ tân #${escapeHtml(booking.ref_code)}</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A2540'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314161A'/%3E%3Ctext x='16' y='21.5' font-family='serif' font-size='16' font-weight='600' text-anchor='middle' fill='%23FAF9F6'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", sans-serif; background: #FAFAFA; color: #09090B; padding: 48px 16px; display: flex; justify-content: center; }
-    .card { background: #FFFFFF; max-width: 400px; width: 100%; border-radius: 12px; padding: 24px; border: 1px solid #E4E4E7; text-align: center; }
-    h1 { font-size: 18px; margin-bottom: 8px; }
-    p { font-size: 13px; color: #71717A; margin-bottom: 16px; }
-    input { width: 100%; height: 40px; border-radius: 8px; border: 1px solid #E4E4E7; padding: 0 12px; font-size: 15px; text-align: center; margin-bottom: 10px; }
-    button { width: 100%; height: 40px; border-radius: 8px; background: #18181B; color: #FFF; font-weight: 500; border: none; cursor: pointer; }
+    body { font-family: "Inter", sans-serif; background: #FAF9F6; color: #14161A; padding: 48px 16px; display: flex; justify-content: center; }
+    .card { background: #FFFFFF; max-width: 400px; width: 100%; border-radius: 12px; padding: 24px; border: 1px solid #E5E3DC; text-align: center; }
+    h1 { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+    p { font-size: 13px; color: #5C616B; margin-bottom: 16px; line-height: 1.5; }
+    input { width: 100%; height: 38px; border-radius: 8px; border: 1px solid #E5E3DC; padding: 0 12px; font-size: 14px; font-family: "JetBrains Mono", monospace; text-align: center; margin-bottom: 10px; }
+    button { width: 100%; height: 38px; border-radius: 8px; background: #14161A; color: #FAF9F6; font-weight: 500; font-size: 13px; border: none; cursor: pointer; }
   </style>
 </head>
 <body>
   <form class="card" method="GET" action="${escapeHtml(`${originUrl}/track/${encodeURIComponent(booking.ref_code)}`)}">
-    <h1>🔒 Màn hình Lễ tân — #${escapeHtml(booking.ref_code)}</h1>
+    <h1>Màn hình Lễ tân — #${escapeHtml(booking.ref_code)}</h1>
     <p>Chỉ nhân viên Lễ tân / Sales có mã PIN hoặc quét trực tiếp từ QR nội bộ mới được thao tác duyệt & check-in.</p>
     <input type="password" name="pin" placeholder="Nhập mã PIN Lễ tân / Sales" required />
     <button type="submit">Mở phiếu xử lý</button>
@@ -409,35 +410,35 @@ function renderTrackPage(booking, originUrl, { authorized = false, token = '', p
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Xử lý đơn #${escapeHtml(booking.ref_code)} — Lễ tân / Sales</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A2540'/%3E%3Ctext x='16' y='21.5' font-family='sans-serif' font-size='15' font-weight='700' text-anchor='middle' fill='%23FFFFFF'%3EB%3C/text%3E%3C/svg%3E" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314161A'/%3E%3Ctext x='16' y='21.5' font-family='serif' font-size='16' font-weight='600' text-anchor='middle' fill='%23FAF9F6'%3EB%3C/text%3E%3C/svg%3E" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: "Inter", -apple-system, sans-serif; background: #FAFAFA; color: #09090B; padding: 32px 16px; display: flex; justify-content: center; }
-    .card { background: #FFFFFF; max-width: 480px; width: 100%; border-radius: 12px; padding: 24px; border: 1px solid #E4E4E7; }
-    .badge { display: inline-block; padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; background: #F4F4F5; margin-bottom: 10px; }
-    h1 { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
-    .sub { font-size: 12.5px; color: #71717A; margin-bottom: 16px; }
-    .status-bar { padding: 10px 12px; border-radius: 8px; border: 1px solid #E4E4E7; background: #FAFAFA; font-size: 13px; display: flex; justify-content: space-between; margin-bottom: 16px; }
-    .info { border: 1px solid #E4E4E7; border-radius: 10px; padding: 12px 16px; font-size: 13.5px; margin-bottom: 18px; }
-    .info div { padding: 7px 0; display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #F4F4F5; }
+    body { font-family: "Inter", -apple-system, sans-serif; background: #FAF9F6; color: #14161A; padding: 32px 16px; display: flex; justify-content: center; }
+    .card { background: #FFFFFF; max-width: 480px; width: 100%; border-radius: 12px; padding: 24px; border: 1px solid #E5E3DC; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 9999px; border: 1px solid #E5E3DC; font-size: 11px; font-weight: 500; background: #F5F4EF; color: #5C616B; margin-bottom: 10px; }
+    h1 { font-family: "Newsreader", Georgia, serif; font-size: 24px; font-weight: 500; margin-bottom: 4px; }
+    .sub { font-size: 12px; color: #5C616B; font-family: "JetBrains Mono", monospace; margin-bottom: 16px; }
+    .status-bar { padding: 10px 12px; border-radius: 8px; border: 1px solid #E5E3DC; background: #FAF9F6; font-size: 12.5px; display: flex; justify-content: space-between; margin-bottom: 16px; }
+    .info { border: 1px solid #E5E3DC; border-radius: 12px; padding: 10px 14px; font-size: 13px; margin-bottom: 18px; }
+    .info div { padding: 8px 0; display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #E5E3DC; }
     .info div:last-child { border-bottom: none; }
-    .info span { color: #71717A; }
-    button { width: 100%; height: 40px; border-radius: 8px; font-size: 13.5px; font-weight: 500; cursor: pointer; margin-bottom: 8px; font-family: inherit; border: 1px solid #E4E4E7; background: #FFFFFF; color: #09090B; }
-    button.primary { background: #18181B; color: #FAFAFA; border-color: #18181B; }
-    button.deposit { background: #ECFDF5; color: #065F46; border-color: #A7F3D0; }
-    button.danger { color: #B91C1C; border-color: #FECACA; background: #FEF2F2; }
-    .back { display: block; text-align: center; color: #71717A; text-decoration: none; font-size: 12.5px; margin-top: 10px; }
+    .info span { color: #5C616B; }
+    button { width: 100%; height: 38px; border-radius: 8px; font-size: 13px; font-weight: 500; cursor: pointer; margin-bottom: 8px; font-family: inherit; border: 1px solid #E5E3DC; background: #FFFFFF; color: #14161A; }
+    button.primary { background: #14161A; color: #FAF9F6; border-color: #14161A; }
+    button.deposit { background: #FAF9F6; color: #087868; border-color: #DAD7CC; font-weight: 600; }
+    button.danger { color: #B91C1C; border-color: #E5E3DC; background: #FEE2E2; }
+    .back { display: block; text-align: center; color: #5C616B; text-decoration: none; font-size: 12.5px; margin-top: 10px; }
   </style>
 </head>
 <body>
   <div class="card">
     <div class="badge">${escapeHtml(brand.name)}</div>
     <h1>Phiếu đối soát #${escapeHtml(booking.ref_code)}</h1>
-    <div class="sub">Kênh: ${escapeHtml(booking.platform.toUpperCase())} • Nguồn UTM: ${escapeHtml(booking.utm_source)} (${escapeHtml(booking.first_click_id || 'direct')})</div>
+    <div class="sub">Kênh: ${escapeHtml(booking.platform.toUpperCase())} · UTM: ${escapeHtml(booking.utm_source)} (${escapeHtml(booking.first_click_id || 'direct')})</div>
     <div class="status-bar">
       <span>Trạng thái hiện tại</span>
-      <strong>${escapeHtml(booking.status)} ${booking.deposit_status !== 'NONE' ? `• ${escapeHtml(booking.deposit_status)}` : ''}</strong>
+      <strong>${escapeHtml(booking.status)} ${booking.deposit_status !== 'NONE' ? `· ${escapeHtml(booking.deposit_status)}` : ''}</strong>
     </div>
     <div class="info">
       <div><span>Khách hàng</span><strong>${escapeHtml(booking.guest_name)}</strong></div>
@@ -447,12 +448,12 @@ function renderTrackPage(booking, originUrl, { authorized = false, token = '', p
       <div><span>Tổng tiền</span><strong>${escapeHtml(formatVnd(booking.total_amount_vnd))}</strong></div>
       ${booking.deposit_required_vnd > 0 ? `<div><span>Cọc VietQR</span><strong>${escapeHtml(formatVnd(booking.deposit_required_vnd))} (${escapeHtml(booking.deposit_status)})</strong></div>` : ''}
     </div>
-    ${booking.status === 'PENDING_STAFF' ? `<button class="primary" onclick="runAction({action:'approve'})">✅ Duyệt chốt đơn (CONFIRMED)</button>` : ''}
-    ${booking.deposit_status === 'AWAITING_DEPOSIT' && booking.status !== 'CANCELLED' ? `<button class="deposit" onclick="confirmDeposit()">💸 Xác nhận đã nhận cọc VietQR</button>` : ''}
-    ${booking.status !== 'CANCELLED' ? `<button class="primary" onclick="runAction({action:'checkin'})">🏁 Xác nhận khách đã đến (Check-in QR)</button>` : ''}
-    ${booking.status !== 'CANCELLED' ? `<button onclick="runAction({action:'reschedule', newCheckInDate:'${nextDate}', newTimeSlot:'${escapeHtml(booking.time_slot || '')}'})">📅 Dời nhanh +2 ngày (${escapeHtml(formatDateShortVi(nextDate))})</button>` : ''}
-    ${booking.status !== 'CANCELLED' ? `<button class="danger" onclick="runAction({action:'cancel', reason:'Lễ tân đánh dấu huỷ trên trang tracking'})">❌ Huỷ đơn & Hoàn tồn kho</button>` : ''}
-    <a class="back" href="${escapeHtml(`${originUrl}/?rep=${encodeURIComponent(booking.rep_id || 'main')}`)}">← Quay về Sales Demo Dashboard</a>
+    ${booking.status === 'PENDING_STAFF' ? `<button class="primary" onclick="runAction({action:'approve'})">Duyệt chốt đơn (CONFIRMED)</button>` : ''}
+    ${booking.deposit_status === 'AWAITING_DEPOSIT' && booking.status !== 'CANCELLED' ? `<button class="deposit" onclick="confirmDeposit()">Xác nhận đã nhận cọc VietQR</button>` : ''}
+    ${booking.status !== 'CANCELLED' ? `<button class="primary" onclick="runAction({action:'checkin'})">Xác nhận khách đã đến (Check-in QR)</button>` : ''}
+    ${booking.status !== 'CANCELLED' ? `<button onclick="runAction({action:'reschedule', newCheckInDate:'${nextDate}', newTimeSlot:'${escapeHtml(booking.time_slot || '')}'})">Dời nhanh +2 ngày (${escapeHtml(formatDateShortVi(nextDate))})</button>` : ''}
+    ${booking.status !== 'CANCELLED' ? `<button class="danger" onclick="runAction({action:'cancel', reason:'Lễ tân đánh dấu huỷ trên trang tracking'})">Huỷ đơn & Hoàn tồn kho</button>` : ''}
+    <a class="back" href="${escapeHtml(`${originUrl}/?rep=${encodeURIComponent(booking.rep_id || 'main')}`)}">← Quay về Bảng điều khiển Sales</a>
   </div>
   <script>
     const authPayload = { t: ${JSON.stringify(token)}, pin: ${JSON.stringify(pin)} };
@@ -630,7 +631,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/favicon.ico') {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
-      res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0A2540"/><text x="16" y="21.5" font-family="sans-serif" font-size="15" font-weight="700" text-anchor="middle" fill="#FFFFFF">B</text></svg>');
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#14161A"/><text x="16" y="21.5" font-family="serif" font-size="16" font-weight="600" text-anchor="middle" fill="#FAF9F6">B</text></svg>');
       return;
     }
 

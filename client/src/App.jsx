@@ -6,21 +6,21 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Command,
   Copy,
   Cpu,
   ExternalLink,
+  FileText,
+  GitBranch,
   Layers,
-  Lock,
   Menu,
   MessageSquare,
   PlayCircle,
   Plus,
   QrCode,
   Radio,
-  RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Trash2,
   UserCheck,
   Volume2,
@@ -43,9 +43,9 @@ import {
   apiUrl,
   ARCHETYPE_LABELS,
   formatDepositRule,
-  formatVnd,
   getBrandCoverUrl
 } from './lib/format.js';
+import CommandPaletteModal from './components/CommandPaletteModal.jsx';
 import CatalogTab from './components/CatalogTab.jsx';
 import FlowsTab from './components/FlowsTab.jsx';
 import InboxTab from './components/InboxTab.jsx';
@@ -103,12 +103,14 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showPlaybookMenu, setShowPlaybookMenu] = useState(false);
+  const [showCmdPalette, setShowCmdPalette] = useState(false);
 
   const [activeBrandId, setActiveBrandId] = useState(initialBrand);
   const [activeTab, setActiveTab] = useState(initialLead ? 'inbox' : 'catalog');
   const [flowsStage, setFlowsStage] = useState('inbound');
   const [attributionScope, setAttributionScope] = useState('brand');
   const [overview, setOverview] = useState(null);
+  const [overviewError, setOverviewError] = useState('');
   const [selectedLeadId, setSelectedLeadId] = useState(initialLead);
   const [initialPromoSku, setInitialPromoSku] = useState('');
 
@@ -150,6 +152,17 @@ export default function App() {
     soundEnabled
   };
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCmdPalette((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   function handleSavePin(nextPin) {
     setSalesPin(nextPin);
     if (typeof window !== 'undefined') {
@@ -183,7 +196,10 @@ export default function App() {
     options = {}
   ) {
     const { silent = false } = options;
-    if (!silent) setLoading((prev) => (overview ? prev : true));
+    if (!silent) {
+      setLoading((prev) => (overview ? prev : true));
+      setOverviewError('');
+    }
     try {
       const qs = new URLSearchParams({
         rep: cleanRepId(nextRepId),
@@ -191,8 +207,10 @@ export default function App() {
         scope: scope || 'brand'
       });
       const res = await fetch(apiUrl(`/api/overview?${qs.toString()}`));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setOverview(data);
+      setOverviewError('');
 
       const resolvedBrandId = data.activeBrand?.id || brandId;
       if (resolvedBrandId && resolvedBrandId !== activeBrandId) {
@@ -210,6 +228,11 @@ export default function App() {
         setSelectedLeadId('');
       }
       return data;
+    } catch (err) {
+      if (!silent) {
+        setOverviewError(err?.message || 'Không thể tải dữ liệu phòng trình diễn.');
+      }
+      return null;
     } finally {
       if (!silent) setLoading(false);
     }
@@ -583,8 +606,22 @@ export default function App() {
 
   if (loading && !overview) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F6F8FA] text-sm text-slate-600">
+      <div className="min-h-screen flex items-center justify-center bg-[#faf9f6] text-sm text-[#5c616b]">
         Đang khởi tạo không gian trình diễn Busynezz Booking...
+      </div>
+    );
+  }
+
+  if (!overview && overviewError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#faf9f6] p-6">
+        <div className="max-w-md w-full rounded-xl border border-[#e5e3dc] bg-white p-6 text-center space-y-3">
+          <div className="text-sm font-semibold text-[#14161a]">Không thể kết nối máy chủ trình diễn</div>
+          <p className="text-xs text-[#5c616b]">{overviewError}</p>
+          <Button size="sm" onClick={() => loadOverview(repId, activeBrandId, attributionScope, selectedLeadId)}>
+            Thử tải lại
+          </Button>
+        </div>
       </div>
     );
   }
@@ -630,14 +667,16 @@ export default function App() {
       label: 'Danh mục & Tồn kho',
       shortLabel: 'Danh mục',
       icon: Layers,
-      badge: activeBrand?.skus?.length ? `${activeBrand.skus.length} SKU` : ''
+      badge: activeBrand?.skus?.length ? `${activeBrand.skus.length}` : '',
+      badgeVariant: 'secondary'
     },
     {
       id: 'flows',
       label: 'Phễu Thu hút 3 Luồng',
       shortLabel: '3 Luồng',
-      icon: Sparkles,
-      badge: ''
+      icon: GitBranch,
+      badge: '',
+      badgeVariant: 'secondary'
     },
     {
       id: 'inbox',
@@ -652,7 +691,7 @@ export default function App() {
       label: 'Đối soát Doanh thu UTM',
       shortLabel: 'Doanh thu',
       icon: BarChart3,
-      badge: kpis?.confirmedBookingsCount ? `${kpis.confirmedBookingsCount} chốt` : '',
+      badge: kpis?.confirmedBookingsCount ? `${kpis.confirmedBookingsCount}` : '',
       badgeVariant: 'success'
     },
     {
@@ -660,32 +699,84 @@ export default function App() {
       label: 'Bộ lọc BE & Tự học AI',
       shortLabel: 'BE & AI',
       icon: Cpu,
-      badge: overview?.intentEngineSummary ? `${overview.intentEngineSummary.beHitRatePct}% BE` : '0 Token',
+      badge: overview?.intentEngineSummary ? `${overview.intentEngineSummary.beHitRatePct}%` : '0 Token',
       badgeVariant: 'info'
     }
   ];
 
+  const paletteActions = [
+    ...navItems.map((item, idx) => ({
+      id: `nav:${item.id}`,
+      group: 'Màn hình',
+      label: item.label,
+      shortcut: `${idx + 1}`,
+      onSelect: () => setActiveTab(item.id)
+    })),
+    ...brands.map((b) => ({
+      id: `brand:${b.id}`,
+      group: 'Thương hiệu',
+      label: `${b.shortName} — ${b.industryLabel || b.industry}`,
+      onSelect: () => handleSelectBrand(b.id)
+    })),
+    {
+      id: 'play:quote',
+      group: 'Kịch bản',
+      label: `1. Khách hỏi giá & Bot báo giá (${activeBrand?.shortName || ''})`,
+      onSelect: () => runPlaybook('auto_quote')
+    },
+    {
+      id: 'play:vat',
+      group: 'Kịch bản',
+      label: '2. Khách xin xuất VAT → Bàn giao 1-1',
+      onSelect: () => runPlaybook('vat_handoff')
+    },
+    {
+      id: 'play:radar',
+      group: 'Kịch bản',
+      label: '3. Radar quét khách từ Group Cộng đồng',
+      onSelect: () => runPlaybook('radar')
+    },
+    {
+      id: 'play:nurture',
+      group: 'Kịch bản',
+      label: '4. Chăm lại khách phân vân (+30p / +24h)',
+      onSelect: () => runPlaybook('nurture')
+    },
+    {
+      id: 'tool:custom',
+      group: 'Công cụ',
+      label: 'Tạo Thương Hiệu Khách Hàng trong 60s',
+      onSelect: () => setShowCustomModal(true)
+    },
+    {
+      id: 'tool:qr',
+      group: 'Công cụ',
+      label: 'Mở QR Test Điện thoại & Ghép Telegram Sales',
+      onSelect: () => setShowQrModal(true)
+    }
+  ];
+
   const renderSidebarContent = (compact = false) => (
-    <div className="flex flex-col h-full bg-white">
+    <div className="flex flex-col h-full bg-[#f5f4ef]">
       {/* Brand Header */}
-      <div className="h-14 flex items-center justify-between px-3.5 border-b border-slate-200/80 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-[#0A2540] text-white flex items-center justify-center font-display font-bold text-sm shrink-0 shadow-xs">
+      <div className="h-12 flex items-center justify-between px-3 border-b border-[#e5e3dc] shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-[#14161a] text-[#faf9f6] flex items-center justify-center font-editorial font-semibold text-sm shrink-0">
             B
           </div>
           {!compact && (
             <div className="min-w-0">
-              <div className="font-display font-bold text-sm text-[#0A2540] truncate leading-tight">
+              <div className="font-display font-semibold text-[13px] text-[#14161a] truncate leading-tight">
                 Busynezz Booking
               </div>
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#5c616b]">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    sseConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+                    sseConnected ? 'bg-[#087868]' : 'bg-[#858078]'
                   }`}
                 />
-                <span className="truncate">
-                  {botInfo?.hasRealBot ? `@${botInfo.botUsername}` : 'Web Simulator'}
+                <span className="truncate font-mono text-[10px]">
+                  {botInfo?.hasRealBot ? `@${botInfo.botUsername}` : 'simulator'}
                 </span>
               </div>
             </div>
@@ -694,7 +785,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setSidebarCollapsed((c) => !c)}
-          className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-[#0A2540] hover:bg-slate-100 transition-colors cursor-pointer"
+          className="hidden lg:flex p-1 rounded-lg text-[#5c616b] hover:text-[#14161a] hover:bg-[#e8e6de] transition-colors cursor-pointer"
           aria-label="Thu gọn thanh bên"
         >
           {compact ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
@@ -702,20 +793,36 @@ export default function App() {
         <button
           type="button"
           onClick={() => setMobileMenuOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-[#0A2540]"
+          className="lg:hidden p-1 rounded-lg text-[#5c616b] hover:text-[#14161a]"
           aria-label="Đóng menu"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
+      {/* Cmd+K Quick Trigger */}
+      {!compact && (
+        <div className="px-2.5 pt-2.5">
+          <button
+            type="button"
+            onClick={() => setShowCmdPalette(true)}
+            className="w-full flex items-center justify-between rounded-lg border border-[#e5e3dc] bg-white px-2.5 py-1.5 text-xs text-[#5c616b] hover:border-[#d4d1c7] hover:text-[#14161a] transition-colors cursor-pointer"
+          >
+            <span className="truncate">Chuyển nhanh...</span>
+            <span className="inline-flex items-center gap-0.5 rounded-lg border border-[#e5e3dc] bg-[#faf9f6] px-1.5 py-0.5 font-mono text-[10px] text-[#5c616b]">
+              <Command className="w-2.5 h-2.5" />K
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Scrollable Nav + Brand List */}
       <div className="flex-1 overflow-y-auto thin-scroll px-2.5 py-3 space-y-5">
         {/* Main Navigation */}
-        <div className="space-y-1">
+        <div className="space-y-0.5">
           {!compact && (
-            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Chức năng chính
+            <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-[0.08em] text-[#858078]">
+              Không gian vận hành
             </div>
           )}
           {navItems.map((item) => {
@@ -730,26 +837,26 @@ export default function App() {
                   setActiveTab(item.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-medium transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer border ${
                   active
-                    ? 'bg-[#0A2540] text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-[#0A2540]'
+                    ? 'border-[#e5e3dc] bg-white text-[#14161a]'
+                    : 'border-transparent text-[#5c616b] hover:bg-[#ebe9e1]/60 hover:text-[#14161a]'
                 }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-2 min-w-0">
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#2563eb]' : 'text-[#5c616b]'}`} />
                   {!compact && <span className="truncate">{item.label}</span>}
                 </span>
                 {!compact && item.badge && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums shrink-0 ${
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums shrink-0 ${
                       active
-                        ? 'bg-white/20 text-white'
+                        ? 'bg-[#f2f1ec] text-[#14161a]'
                         : item.badgeVariant === 'warning'
-                          ? 'bg-amber-100 text-amber-800'
+                          ? 'bg-[#fef3c7] text-[#92400e]'
                           : item.badgeVariant === 'success'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-100 text-slate-600'
+                            ? 'bg-white text-[#087868]'
+                            : 'bg-[#e8e6de]/70 text-[#5c616b]'
                     }`}
                   >
                     {item.badge}
@@ -763,85 +870,91 @@ export default function App() {
         {/* Visual Industry / Brand Switcher */}
         <div className="space-y-1.5">
           {!compact && (
-            <div className="px-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              <span>Ngành &amp; Thương hiệu ({brands.length})</span>
+            <div className="px-2 flex items-center justify-between text-[10px] font-medium uppercase tracking-[0.08em] text-[#858078]">
+              <span>Thương hiệu ({brands.length})</span>
             </div>
           )}
           <div className="space-y-1">
-            {brands.map((b) => {
-              const active = b.id === activeBrand?.id;
-              const cover = getBrandCoverUrl(b);
-              return (
-                <div
-                  key={b.id}
-                  onClick={() => handleSelectBrand(b.id)}
-                  role="button"
-                  tabIndex={0}
-                  title={compact ? `${b.shortName} — ${b.industryLabel || b.industry}` : undefined}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') handleSelectBrand(b.id);
-                  }}
-                  className={`group flex items-center justify-between gap-2 rounded-xl border px-2 py-2 transition-all cursor-pointer ${
-                    active
-                      ? 'border-sky-300/90 bg-sky-50/80 shadow-2xs'
-                      : 'border-transparent hover:border-slate-200/80 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {cover ? (
-                      <img
-                        src={cover}
-                        alt={b.shortName}
-                        className={`w-9 h-9 rounded-lg object-cover shrink-0 border ${
-                          active ? 'border-sky-300' : 'border-slate-200/80'
-                        }`}
-                      />
-                    ) : (
-                      <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center font-display font-bold text-xs shrink-0 ${
-                          active ? 'bg-[#0A2540] text-white' : 'bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        {b.shortName.slice(0, 2).toUpperCase()}
-                      </div>
-                    )}
-                    {!compact && (
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold text-[#0A2540] truncate">
-                            {b.shortName}
-                          </span>
-                          {b.isCustom && (
-                            <span className="rounded bg-violet-100 text-violet-700 px-1 py-0 text-[9px] font-semibold shrink-0">
-                              Custom
+            {brands.length === 0 ? (
+              !compact && (
+                <div className="rounded-lg border border-dashed border-[#d4d1c7] px-3 py-4 text-center text-xs text-[#5c616b]">
+                  Chưa có thương hiệu nào.
+                </div>
+              )
+            ) : (
+              brands.map((b) => {
+                const active = b.id === activeBrand?.id;
+                const cover = getBrandCoverUrl(b);
+                return (
+                  <div
+                    key={b.id}
+                    onClick={() => handleSelectBrand(b.id)}
+                    role="button"
+                    tabIndex={0}
+                    title={compact ? `${b.shortName} — ${b.industryLabel || b.industry}` : undefined}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') handleSelectBrand(b.id);
+                    }}
+                    className={`group flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#d4d1c7] bg-white'
+                        : 'border-transparent hover:border-[#e5e3dc] hover:bg-white/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {cover ? (
+                        <img
+                          src={cover}
+                          alt={b.shortName}
+                          className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[#e5e3dc]"
+                        />
+                      ) : (
+                        <div
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center font-display font-semibold text-xs shrink-0 ${
+                            active ? 'bg-[#14161a] text-[#faf9f6]' : 'bg-[#e8e6de] text-[#14161a]'
+                          }`}
+                        >
+                          {b.shortName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      {!compact && (
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-medium text-[#14161a] truncate">
+                              {b.shortName}
                             </span>
-                          )}
+                            {b.isCustom && (
+                              <span className="rounded-lg border border-[#e5e3dc] bg-[#faf9f6] text-[#2563eb] px-1 py-0 text-[9px] font-medium shrink-0">
+                                Custom
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#5c616b] truncate">
+                            {b.industryLabel || b.industry}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {b.industryLabel || b.industry}
-                        </div>
+                      )}
+                    </div>
+                    {!compact && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {b.isCustom ? (
+                          <button
+                            type="button"
+                            title="Xoá thương hiệu này"
+                            onClick={(e) => handleDeleteCustomBrand(e, b)}
+                            className="p-1 rounded-lg text-[#858078] hover:text-[#b91c1c] hover:bg-[#fee2e2] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : active ? (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#2563eb] mr-1" />
+                        ) : null}
                       </div>
                     )}
                   </div>
-                  {!compact && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      {b.isCustom ? (
-                        <button
-                          type="button"
-                          title="Xoá thương hiệu này"
-                          onClick={(e) => handleDeleteCustomBrand(e, b)}
-                          className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      ) : active ? (
-                        <span className="w-2 h-2 rounded-full bg-sky-500 mr-1" />
-                      ) : null}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
 
           <button
@@ -851,7 +964,7 @@ export default function App() {
               setMobileMenuOpen(false);
               setShowCustomModal(true);
             }}
-            className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-sky-300 bg-sky-50/50 hover:bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-700 transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-[#d4d1c7] bg-transparent hover:bg-white px-2.5 py-1.5 text-xs font-medium text-[#14161a] transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             {!compact && <span>Tạo Brand Khách (60s)</span>}
@@ -860,23 +973,23 @@ export default function App() {
       </div>
 
       {/* Workspace & Sound Footer */}
-      <div className="border-t border-slate-200/80 p-3 space-y-2.5 bg-slate-50/60 shrink-0">
+      <div className="border-t border-[#e5e3dc] p-2.5 space-y-2 bg-[#efece4]/60 shrink-0">
         {!compact && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-[0.06em] text-[#858078]">
               <span>Phòng trình diễn (Rep)</span>
-              <span className="inline-flex items-center gap-1 text-emerald-600 font-medium normal-case">
+              <span className="inline-flex items-center gap-1 text-[#087868] font-medium normal-case">
                 <Radio className="w-2.5 h-2.5" />
                 {sseConnected ? 'SSE Live' : 'Đang nối...'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
-              <div className="flex-1 flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1">
-                <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <div className="flex-1 flex items-center gap-1.5 rounded-lg border border-[#e5e3dc] bg-white px-2 py-1">
+                <UserCheck className="w-3.5 h-3.5 text-[#5c616b] shrink-0" />
                 <select
                   value={repId}
                   onChange={(e) => handleSelectRep(e.target.value)}
-                  className="w-full bg-transparent text-xs font-semibold text-[#0A2540] outline-none cursor-pointer"
+                  className="w-full bg-transparent text-xs font-medium text-[#14161a] outline-none cursor-pointer"
                 >
                   {repOptions.map((r) => (
                     <option key={r} value={r}>
@@ -889,7 +1002,7 @@ export default function App() {
                 type="button"
                 title="Tạo workspace Sales mới"
                 onClick={handlePromptNewRep}
-                className="h-8 w-8 flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 cursor-pointer"
+                className="h-8 w-8 flex items-center justify-center rounded-lg border border-[#e5e3dc] bg-white text-[#5c616b] hover:text-[#14161a] hover:bg-[#faf9f6] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -902,12 +1015,12 @@ export default function App() {
             type="button"
             onClick={handleToggleSound}
             title={soundEnabled ? 'Tắt âm báo tin mới' : 'Bật âm báo tin mới'}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e3dc] bg-white px-2 py-1 text-[11px] font-medium text-[#5c616b] hover:text-[#14161a] cursor-pointer"
           >
             {soundEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-emerald-600" />
+              <Volume2 className="w-3.5 h-3.5 text-[#087868]" />
             ) : (
-              <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+              <VolumeX className="w-3.5 h-3.5 text-[#858078]" />
             )}
             {!compact && <span>{soundEnabled ? 'Âm báo bật' : 'Tắt âm'}</span>}
           </button>
@@ -917,7 +1030,7 @@ export default function App() {
             onClick={handleResetDemo}
             disabled={resetting}
             title="Làm mới dữ liệu mẫu (PIN)"
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium text-slate-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#5c616b] hover:text-[#b91c1c] hover:bg-[#fee2e2] transition-colors cursor-pointer"
           >
             <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
             {!compact && <span>Reset mẫu</span>}
@@ -928,11 +1041,21 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex bg-[#F6F8FA] text-[#0A2540]">
+    <div
+      data-stagecraft-style="attio"
+      data-stagecraft-layout="shell-collapsible-sidebar-cmdk"
+      className="min-h-screen flex bg-[#faf9f6] text-[#14161a]"
+    >
+      <CommandPaletteModal
+        open={showCmdPalette}
+        onClose={() => setShowCmdPalette(false)}
+        actions={paletteActions}
+      />
+
       {/* Live Notification Toast from SSE */}
       {liveToast && (
-        <div className="fixed bottom-20 md:bottom-5 right-4 z-50 max-w-sm rounded-2xl border border-slate-800 bg-[#0A2540] text-white shadow-2xl p-3.5 flex items-start gap-3">
-          <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+        <div className="fixed bottom-20 md:bottom-5 right-4 z-50 max-w-sm rounded-xl border border-[#14161a] bg-[#14161a] text-[#faf9f6] shadow-xl p-3.5 flex items-start gap-3">
+          <div className="w-8 h-8 rounded-lg bg-white/10 text-[#faf9f6] flex items-center justify-center shrink-0">
             <BellRing className="w-4 h-4" />
           </div>
           <div className="flex-1 min-w-0 text-xs space-y-1">
@@ -945,18 +1068,18 @@ export default function App() {
                     : 'Tin nhắn khách mới'}
               </span>
               {liveToast.isSimulated === 0 && (
-                <Badge variant="success" className="text-[9px] px-1.5 py-0">
+                <span className="rounded-full bg-[#087868] text-white px-2 py-0 text-[9px] font-medium">
                   Telegram Thật
-                </Badge>
+                </span>
               )}
             </div>
-            <div className="text-slate-300 truncate">
+            <div className="text-white/75 truncate">
               <strong>{liveToast.fullName}</strong>: {liveToast.summary}
             </div>
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
-                className="rounded-lg bg-white text-[#0A2540] px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg bg-white text-[#14161a] px-2.5 py-1 text-[11px] font-semibold hover:bg-[#f2f1ec] cursor-pointer"
                 onClick={() => {
                   handleOpenLeadThread(liveToast.leadId, liveToast.brandId);
                   setLiveToast(null);
@@ -966,7 +1089,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                className="text-[11px] text-white/60 hover:text-white cursor-pointer"
                 onClick={() => setLiveToast(null)}
               >
                 Đóng
@@ -978,8 +1101,8 @@ export default function App() {
 
       {/* Desktop Left Sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 border-r border-slate-200/80 bg-white sticky top-0 h-screen transition-all duration-200 ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-[272px]'
+        className={`hidden lg:block shrink-0 border-r border-[#e5e3dc] bg-[#f5f4ef] sticky top-0 h-screen transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[68px]' : 'w-[252px]'
         }`}
       >
         {renderSidebarContent(sidebarCollapsed)}
@@ -988,23 +1111,23 @@ export default function App() {
       {/* Mobile Slide-Over Sidebar Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-72 max-w-[85vw] h-full border-r border-slate-200 shadow-2xl">
+          <div className="w-72 max-w-[85vw] h-full border-r border-[#e5e3dc] shadow-xl">
             {renderSidebarContent(false)}
           </div>
-          <div className="flex-1 bg-slate-950/40 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="flex-1 bg-black/40 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
         </div>
       )}
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Slim Sticky Top Workspace Bar */}
-        <header className="sticky top-0 z-30 min-h-14 border-b border-slate-200/80 bg-white/95 backdrop-blur px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 h-12 border-b border-[#e5e3dc] bg-[#faf9f6]/95 backdrop-blur px-4 sm:px-6 flex items-center justify-between gap-3">
           {/* Active Brand Context */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="lg:hidden p-1.5 -ml-1 rounded-lg text-[#5c616b] hover:bg-[#f2f1ec] cursor-pointer"
               aria-label="Mở danh mục & ngành"
             >
               <Menu className="w-5 h-5" />
@@ -1016,42 +1139,41 @@ export default function App() {
                   <img
                     src={activeCoverUrl}
                     alt={activeBrand.shortName}
-                    className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0 hidden sm:block"
+                    className="w-6 h-6 rounded-lg object-cover border border-[#e5e3dc] shrink-0 hidden sm:block"
                   />
                 ) : null}
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-display font-bold text-sm text-[#0A2540] truncate">
-                      {activeBrand.shortName}
-                    </span>
-                    <Badge variant="outline" className="hidden md:inline-flex">
-                      {activeBrand.archetypeLabel ||
-                        ARCHETYPE_LABELS[activeBrand.archetype] ||
-                        activeBrand.industryLabel}
+                <div className="flex items-center gap-2 min-w-0 text-xs">
+                  <span className="font-semibold text-[#14161a] truncate">
+                    {activeBrand.shortName}
+                  </span>
+                  <span className="hidden md:inline text-[#858078]">·</span>
+                  <span className="hidden md:inline text-[#5c616b] truncate">
+                    {activeBrand.archetypeLabel ||
+                      ARCHETYPE_LABELS[activeBrand.archetype] ||
+                      activeBrand.industryLabel}
+                  </span>
+                  {brandSettings?.is_default_bot_brand === 1 ? (
+                    <Badge variant="success" className="hidden sm:inline-flex">
+                      Bot đang trực chính
                     </Badge>
-                    {brandSettings?.is_default_bot_brand === 1 ? (
-                      <Badge variant="success" className="hidden sm:inline-flex">
-                        Bot đang trực chính
-                      </Badge>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateBrandSettings({ isDefaultBotBrand: 1 })}
-                        className="hidden sm:inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
-                      >
-                        Đặt mặc định cho @Bot
-                      </button>
-                    )}
-                  </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateBrandSettings({ isDefaultBotBrand: 1 })}
+                      className="hidden sm:inline-flex items-center rounded-full border border-[#e5e3dc] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#5c616b] hover:text-[#14161a] cursor-pointer"
+                    >
+                      Đặt mặc định cho @Bot
+                    </button>
+                  )}
                 </div>
               </>
             )}
           </div>
 
-          {/* Right Controls: Operational Toggles + Playbook + QR */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Right Controls: Hairline Operational Toggles + Playbook + QR */}
+          <div className="flex items-center gap-2 shrink-0">
             {brandSettings && (
-              <div className="hidden xl:flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-1">
+              <div className="hidden xl:flex items-center rounded-lg border border-[#e5e3dc] bg-white divide-x divide-[#e5e3dc] overflow-hidden">
                 <button
                   type="button"
                   onClick={() =>
@@ -1060,7 +1182,7 @@ export default function App() {
                         brandSettings.confirm_mode === 'AUTO_CONFIRM' ? 'STAFF_APPROVAL' : 'AUTO_CONFIRM'
                     })
                   }
-                  className="rounded-lg px-2.5 py-1 text-xs font-medium text-[#0A2540] bg-white border border-slate-200/80 shadow-2xs hover:bg-slate-50 cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-medium text-[#14161a] hover:bg-[#faf9f6] cursor-pointer whitespace-nowrap"
                   title="Đổi chế độ chốt lịch"
                 >
                   Chốt: {brandSettings.confirm_mode === 'AUTO_CONFIRM' ? 'Tự động' : 'Chờ duyệt 1-1'}
@@ -1068,15 +1190,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleUpdateBrandSettings({ requireDeposit: depositEnabled ? 0 : 1 })}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                    depositEnabled
-                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                      : 'bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-50'
-                  }`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#14161a] hover:bg-[#faf9f6] cursor-pointer whitespace-nowrap"
                   title="Bật/tắt yêu cầu đặt cọc VietQR khi chốt"
                 >
-                  <Wallet className="w-3 h-3" />
-                  {depositEnabled ? `Cọc VietQR: ${depositRuleLabel}` : 'Cọc VietQR: Tắt'}
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      depositEnabled ? 'bg-[#087868]' : 'bg-[#858078]'
+                    }`}
+                  />
+                  <Wallet className="w-3 h-3 text-[#5c616b]" />
+                  <span>{depositEnabled ? `Cọc VietQR: ${depositRuleLabel}` : 'Cọc VietQR: Tắt'}</span>
                 </button>
               </div>
             )}
@@ -1089,62 +1212,62 @@ export default function App() {
                 disabled={playbookBusy}
                 onClick={() => setShowPlaybookMenu((v) => !v)}
               >
-                <PlayCircle className="w-3.5 h-3.5 text-sky-600" />
+                <PlayCircle className="w-3.5 h-3.5 text-[#2563eb]" />
                 <span className="hidden sm:inline">Kịch bản Demo</span>
               </Button>
 
               {showPlaybookMenu && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setShowPlaybookMenu(false)} />
-                  <div className="absolute right-0 mt-2 w-80 z-40 rounded-2xl border border-slate-200 bg-white shadow-xl p-2 space-y-1">
-                    <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="absolute right-0 mt-2 w-80 z-40 rounded-xl border border-[#d4d1c7] bg-white shadow-xl p-1.5 space-y-0.5">
+                    <div className="px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-[#858078]">
                       Chạy nhanh trước mặt khách ({activeBrand?.shortName})
                     </div>
                     <button
                       type="button"
                       onClick={() => runPlaybook('auto_quote')}
-                      className="w-full text-left rounded-xl p-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                      className="w-full text-left rounded-lg p-2.5 hover:bg-[#faf9f6] transition-colors cursor-pointer"
                     >
-                      <div className="text-xs font-semibold text-[#0A2540]">
+                      <div className="text-xs font-semibold text-[#14161a]">
                         1. Khách hỏi giá &amp; Bot báo giá tự động
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
+                      <div className="text-[11px] text-[#5c616b] mt-0.5">
                         Mở ngay hội thoại đang chọn SKU, sẵn sàng báo giá &amp; thu cọc VietQR.
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => runPlaybook('vat_handoff')}
-                      className="w-full text-left rounded-xl p-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                      className="w-full text-left rounded-lg p-2.5 hover:bg-[#faf9f6] transition-colors cursor-pointer"
                     >
-                      <div className="text-xs font-semibold text-[#0A2540]">
+                      <div className="text-xs font-semibold text-[#14161a]">
                         2. Khách xin xuất VAT → Bot bàn giao 1-1
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
+                      <div className="text-[11px] text-[#5c616b] mt-0.5">
                         Chứng minh AI tự phát hiện ca phức tạp &amp; chuyển nhân viên tiếp quản.
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => runPlaybook('radar')}
-                      className="w-full text-left rounded-xl p-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                      className="w-full text-left rounded-lg p-2.5 hover:bg-[#faf9f6] transition-colors cursor-pointer"
                     >
-                      <div className="text-xs font-semibold text-[#0A2540]">
+                      <div className="text-xs font-semibold text-[#14161a]">
                         3. Radar quét khách từ Group Cộng đồng
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
+                      <div className="text-[11px] text-[#5c616b] mt-0.5">
                         Mở ngay màn hình Radar phân tích nhu cầu &amp; gắn link mời UTM.
                       </div>
                     </button>
                     <button
                       type="button"
                       onClick={() => runPlaybook('nurture')}
-                      className="w-full text-left rounded-xl p-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                      className="w-full text-left rounded-lg p-2.5 hover:bg-[#faf9f6] transition-colors cursor-pointer"
                     >
-                      <div className="text-xs font-semibold text-[#0A2540]">
+                      <div className="text-xs font-semibold text-[#14161a]">
                         4. Chăm lại khách phân vân (+30p / +24h)
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
+                      <div className="text-[11px] text-[#5c616b] mt-0.5">
                         Thử tua nhanh tin nhắc khách chưa chốt &amp; gửi ưu đãi giới thiệu dịch vụ.
                       </div>
                     </button>
@@ -1162,13 +1285,27 @@ export default function App() {
             >
               <QrCode className="w-3.5 h-3.5" />
               <span>Quét QR Điện thoại</span>
-              {isSalesLinked && <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+              {isSalesLinked && <CheckCircle2 className="w-3 h-3 text-[#087868]" />}
             </Button>
           </div>
         </header>
 
+        {/* Optional Non-Blocking Fetch Error Banner */}
+        {overviewError && (
+          <div className="mx-4 sm:mx-6 mt-3 rounded-xl border border-[#e5e3dc] bg-[#fee2e2] px-4 py-2 text-xs text-[#b91c1c] flex items-center justify-between gap-2">
+            <span>Đồng bộ dữ liệu bị gián đoạn ({overviewError}).</span>
+            <button
+              type="button"
+              onClick={() => loadOverview(repId, activeBrandId, attributionScope, selectedLeadId)}
+              className="underline font-medium cursor-pointer"
+            >
+              Thử lại
+            </button>
+          </div>
+        )}
+
         {/* Active View Content */}
-        <main className="flex-1 px-4 sm:px-6 py-5 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 py-4 pb-24 lg:pb-6 max-w-[1440px] w-full mx-auto">
           {activeTab === 'catalog' && activeBrand && (
             <CatalogTab
               repId={repId}
@@ -1242,7 +1379,7 @@ export default function App() {
       </div>
 
       {/* Mobile Fixed Bottom Navigation Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur grid grid-cols-5 h-16 px-1">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#e5e3dc] bg-[#faf9f6]/95 backdrop-blur grid grid-cols-5 h-16 px-1">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -1252,13 +1389,13 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab(item.id)}
               className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium cursor-pointer ${
-                active ? 'text-[#0A2540]' : 'text-slate-500'
+                active ? 'text-[#14161a]' : 'text-[#5c616b]'
               }`}
             >
-              <Icon className={`w-4 h-4 ${active ? 'text-sky-600' : ''}`} />
+              <Icon className={`w-4 h-4 ${active ? 'text-[#2563eb]' : ''}`} />
               <span className="truncate max-w-full px-1">{item.shortLabel}</span>
               {item.id === 'inbox' && attentionCount > 0 && (
-                <span className="absolute top-1.5 right-4 w-2 h-2 rounded-full bg-amber-500" />
+                <span className="absolute top-1.5 right-4 w-2 h-2 rounded-full bg-[#92400e]" />
               )}
             </button>
           );
@@ -1268,24 +1405,24 @@ export default function App() {
       {/* Create Custom Brand Modal (60s Live Pitch) */}
       {showCustomModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
           onClick={() => setShowCustomModal(false)}
         >
-          <Card className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
-            <CardHeader>
+          <Card className="w-full max-w-lg border-[#d4d1c7] shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <CardHeader className="border-b border-[#e5e3dc]">
               <CardTitle className="text-base flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-sky-600" />
+                <FileText className="w-4 h-4 text-[#2563eb]" />
                 Tạo Thương Hiệu Khách Hàng Trong 60 Giây
               </CardTitle>
               <CardDescription>
                 Dán link website hoặc menu/bảng giá thật của khách đang ngồi đối diện — hệ thống bóc tách thành tối đa 6 SKU để bot chốt lịch &amp; tạo QR ngay.
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="pt-4">
               <form onSubmit={handleCreateCustomBrand} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-medium text-slate-700">Tên thương hiệu *</label>
+                    <label className="text-xs font-medium text-[#5c616b]">Tên thương hiệu *</label>
                     <Input
                       value={customBrandForm.brandName}
                       onChange={(e) => setCustomBrandForm((s) => ({ ...s, brandName: e.target.value }))}
@@ -1294,7 +1431,7 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-slate-700">Mô hình chốt lịch</label>
+                    <label className="text-xs font-medium text-[#5c616b]">Mô hình chốt lịch</label>
                     <Select
                       value={customBrandForm.industryArchetype}
                       onChange={(e) =>
@@ -1310,7 +1447,7 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-700">Website khách hàng (tuỳ chọn)</label>
+                  <label className="text-xs font-medium text-[#5c616b]">Website khách hàng (tuỳ chọn)</label>
                   <Input
                     value={customBrandForm.websiteUrl}
                     onChange={(e) => setCustomBrandForm((s) => ({ ...s, websiteUrl: e.target.value }))}
@@ -1321,7 +1458,7 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-medium text-slate-700">Địa chỉ</label>
+                    <label className="text-xs font-medium text-[#5c616b]">Địa chỉ</label>
                     <Input
                       value={customBrandForm.address}
                       onChange={(e) => setCustomBrandForm((s) => ({ ...s, address: e.target.value }))}
@@ -1330,7 +1467,7 @@ export default function App() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-slate-700">Hotline</label>
+                    <label className="text-xs font-medium text-[#5c616b]">Hotline</label>
                     <Input
                       value={customBrandForm.hotline}
                       onChange={(e) => setCustomBrandForm((s) => ({ ...s, hotline: e.target.value }))}
@@ -1341,7 +1478,7 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-medium text-slate-700">
+                  <label className="text-xs font-medium text-[#5c616b]">
                     Dán Menu / Bảng giá / Danh sách phòng (tuỳ chọn)
                   </label>
                   <textarea
@@ -1351,12 +1488,12 @@ export default function App() {
                       setCustomBrandForm((s) => ({ ...s, rawTextOrMenu: e.target.value }))
                     }
                     placeholder="VD:&#10;- Lấy cao răng siêu âm 350k (30 phút)&#10;- Tẩy trắng răng Laser 1.800k (60 phút)&#10;- Dán sứ Veneer Emax 6tr/răng"
-                    className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/35 focus:border-sky-400"
+                    className="mt-1 w-full rounded-lg border border-[#e5e3dc] px-3 py-2 text-sm text-[#14161a] focus:outline-none focus:border-[#2563eb] focus:ring-1 focus:ring-[#2563eb]"
                   />
                 </div>
 
                 {customBrandError && (
-                  <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  <div className="text-xs text-[#b91c1c] bg-[#fee2e2] border border-[#e5e3dc] rounded-lg px-3 py-2">
                     {customBrandError}
                   </div>
                 )}
@@ -1366,7 +1503,7 @@ export default function App() {
                     Huỷ
                   </Button>
                   <Button type="submit" disabled={creatingCustomBrand}>
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5" />
                     {creatingCustomBrand ? 'Đang bóc tách...' : 'Tạo Brand & Trình diễn ngay'}
                   </Button>
                 </div>
@@ -1379,11 +1516,11 @@ export default function App() {
       {/* QR Demo & Sales Pairing Modal */}
       {showQrModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
           onClick={() => setShowQrModal(false)}
         >
-          <Card className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
-            <CardHeader>
+          <Card className="w-full max-w-lg border-[#d4d1c7] shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <CardHeader className="border-b border-[#e5e3dc]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="text-base">QR Test Điện Thoại &amp; Cảnh báo Sales</CardTitle>
                 <div className="flex gap-1.5">
@@ -1410,18 +1547,18 @@ export default function App() {
               </CardDescription>
             </CardHeader>
 
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4 pt-4">
               {qrModalTab === 'customer' ? (
                 <>
                   {botInfo?.botQrDataUrl && (
-                    <div className="flex justify-center bg-slate-50 border border-slate-200 rounded-xl p-4">
-                      <img src={botInfo.botQrDataUrl} alt="Telegram QR" className="w-44 h-44 rounded-lg bg-white p-1" />
+                    <div className="flex justify-center bg-[#faf9f6] border border-[#e5e3dc] rounded-xl p-4">
+                      <img src={botInfo.botQrDataUrl} alt="Telegram QR" className="w-44 h-44 rounded-lg bg-white p-1 border border-[#e5e3dc]" />
                     </div>
                   )}
                   <div className="space-y-1.5 text-xs">
-                    <div className="font-medium text-slate-700">1. Link Telegram Bot trực tiếp (gắn Workspace {repId}):</div>
+                    <div className="font-medium text-[#14161a]">1. Link Telegram Bot trực tiếp (gắn Workspace {repId}):</div>
                     <div className="flex items-center gap-2">
-                      <code className="flex-1 bg-slate-100 px-3 py-2 rounded-lg truncate text-[11px]">
+                      <code className="flex-1 bg-[#f2f1ec] border border-[#e5e3dc] px-3 py-2 rounded-lg truncate text-[11px]">
                         {botInfo?.botDeepLink}
                       </code>
                       <Button size="sm" variant="outline" onClick={() => copyValue('botDeepLink', botInfo?.botDeepLink)}>
@@ -1431,9 +1568,9 @@ export default function App() {
                     </div>
                   </div>
                   <div className="space-y-1.5 text-xs">
-                    <div className="font-medium text-slate-700">2. Trang Giới thiệu &amp; Cầu nối UTM (/promo):</div>
+                    <div className="font-medium text-[#14161a]">2. Trang Giới thiệu &amp; Cầu nối UTM (/promo):</div>
                     <div className="flex items-center gap-2">
-                      <code className="flex-1 bg-slate-100 px-3 py-2 rounded-lg truncate text-[11px]">
+                      <code className="flex-1 bg-[#f2f1ec] border border-[#e5e3dc] px-3 py-2 rounded-lg truncate text-[11px]">
                         {botInfo?.promoUrl}
                       </code>
                       <a href={botInfo?.promoUrl} target="_blank" rel="noreferrer">
@@ -1446,26 +1583,26 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <div className="rounded-xl border border-slate-200 p-3.5 text-xs space-y-1.5 bg-slate-50">
+                  <div className="rounded-xl border border-[#e5e3dc] p-3.5 text-xs space-y-1.5 bg-[#faf9f6]">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-slate-700">Trạng thái ghép đôi ({repId}):</span>
+                      <span className="font-medium text-[#14161a]">Trạng thái ghép đôi ({repId}):</span>
                       {isSalesLinked ? (
                         <Badge variant="success">
-                          <CheckCircle2 className="w-3 h-3" /> Đã ghép Chat ID {repSession.sales_telegram_chat_id}
+                          Đã ghép Chat ID {repSession.sales_telegram_chat_id}
                         </Badge>
                       ) : (
                         <Badge variant="warning">Chưa ghép Telegram Sales</Badge>
                       )}
                     </div>
                     {isSalesLinked && repSession?.sales_name && (
-                      <div className="text-slate-600">
-                        Chuyên viên nhận cảnh báo: <strong>{repSession.sales_name}</strong>
+                      <div className="text-[#5c616b]">
+                        Chuyên viên nhận cảnh báo: <strong className="text-[#14161a]">{repSession.sales_name}</strong>
                       </div>
                     )}
                   </div>
 
                   <div className="space-y-1.5 text-xs">
-                    <label className="font-medium text-slate-700">
+                    <label className="font-medium text-[#14161a]">
                       Mã PIN Lễ tân / Sales (bảo vệ ghép Telegram, Reset &amp; Xoá brand):
                     </label>
                     <div className="flex items-center gap-2">
@@ -1475,23 +1612,23 @@ export default function App() {
                         placeholder="8888"
                         className="max-w-[140px] font-mono h-8 text-xs"
                       />
-                      <span className="text-slate-500">
+                      <span className="text-[#5c616b]">
                         Mặc định server: <code>8888</code>
                       </span>
                     </div>
                   </div>
 
                   {botInfo?.salesLinkQrDataUrl && (
-                    <div className="flex justify-center bg-slate-50 border border-slate-200 rounded-xl p-4">
-                      <img src={botInfo.salesLinkQrDataUrl} alt="Sales Alert QR" className="w-40 h-40 rounded-lg bg-white p-1" />
+                    <div className="flex justify-center bg-[#faf9f6] border border-[#e5e3dc] rounded-xl p-4">
+                      <img src={botInfo.salesLinkQrDataUrl} alt="Sales Alert QR" className="w-40 h-40 rounded-lg bg-white p-1 border border-[#e5e3dc]" />
                     </div>
                   )}
 
                   {salesPairingLink ? (
                     <div className="space-y-1.5 text-xs">
-                      <div className="font-medium text-slate-700">Mở link trên điện thoại &amp; bấm Start:</div>
+                      <div className="font-medium text-[#14161a]">Mở link trên điện thoại &amp; bấm Start:</div>
                       <div className="flex items-center gap-2">
-                        <code className="flex-1 bg-slate-100 px-3 py-2 rounded-lg truncate text-[11px]">
+                        <code className="flex-1 bg-[#f2f1ec] border border-[#e5e3dc] px-3 py-2 rounded-lg truncate text-[11px]">
                           {salesPairingLink}
                         </code>
                         <Button size="sm" variant="outline" onClick={() => copyValue('salesLink', salesPairingLink)}>
@@ -1504,7 +1641,7 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    <div className="text-xs text-[#92400e] bg-[#fef3c7] border border-[#e5e3dc] rounded-lg p-3">
                       Cần cấu hình <code>TELEGRAM_BOT_TOKEN</code> trên server để ghép Telegram Alert thật.
                     </div>
                   )}

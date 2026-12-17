@@ -2,30 +2,31 @@
 
 @layer base {
   :root {
-    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-sans: "Inter", "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     --font-display: "Be Vietnam Pro", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-editorial: "Newsreader", Georgia, "Times New Roman", serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* Stagecraft System 2: Stripe Elevated x Attio Paper */
-    --adm-bg: #f6f8fa;
-    --adm-sidebar: #ffffff;
-    --adm-surface: #ffffff;
-    --adm-surface-elev: #ffffff;
-    --adm-surface-hover: #f1f5f9;
-    --adm-ink: #0a2540;
-    --adm-muted: #425466;
-    --adm-subtle: #697386;
-    --adm-border: rgba(10, 37, 64, 0.09);
-    --adm-border-strong: rgba(10, 37, 64, 0.18);
-    --adm-accent: #0284c7;
-    --adm-accent-ink: #ffffff;
-    --adm-accent-soft: rgba(2, 132, 199, 0.09);
+    /* Stagecraft Direction 1: Warm Alabaster Swiss CRM (Attio x Editorial Concierge) */
+    --background: #faf9f6;
+    --foreground: #14161a;
+    --card: #ffffff;
+    --sidebar: #f5f4ef;
+    --muted: #f2f1ec;
+    --muted-foreground: #5c616b;
+    --subtle: #858078;
+    --border: #e5e3dc;
+    --border-strong: #d4d1c7;
+    --primary: #14161a;
+    --primary-foreground: #faf9f6;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.08);
   }
 
   html,
   body {
-    background-color: var(--adm-bg);
-    color: var(--adm-ink);
+    background-color: var(--background);
+    color: var(--foreground);
     font-family: var(--font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
@@ -38,6 +39,10 @@
     font-family: var(--font-display);
   }
 
+  .font-editorial {
+    font-family: var(--font-editorial);
+  }
+
   code,
   pre,
   .font-mono {
@@ -46,12 +51,9 @@
 }
 
 @layer components {
-  .elevated-card {
-    border: 1px solid rgba(10, 37, 64, 0.085);
-    box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.9),
-      0 1px 2px rgba(10, 37, 64, 0.04),
-      0 8px 22px -14px rgba(10, 37, 64, 0.09);
+  .sc-surface {
+    background: var(--card);
+    border: 1px solid var(--border);
   }
 }
 
@@ -64,11 +66,11 @@
   background: transparent;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(10, 37, 64, 0.14);
+  background: rgba(20, 22, 26, 0.14);
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(10, 37, 64, 0.25);
+  background: rgba(20, 22, 26, 0.25);
 }
 
 @media (prefers-reduced-motion: reduce) {

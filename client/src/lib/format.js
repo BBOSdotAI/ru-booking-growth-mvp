@@ -99,7 +99,7 @@ export const BOOKING_STATUS_META = {
 };
 
 export const CHAT_MODE_META = {
-  BOT_AUTO: { label: 'AI Tự động chốt', shortLabel: 'AI Tự chốt', variant: 'default' },
+  BOT_AUTO: { label: 'AI Tự động chốt', shortLabel: 'AI Tự chốt', variant: 'secondary' },
   STAFF_1ON1: { label: 'Chuyên viên 1-1', shortLabel: 'Chuyên viên 1-1', variant: 'info' },
   BOT_TO_STAFF: { label: 'AI bàn giao Người', shortLabel: 'Bot → Người', variant: 'warning' }
 };
@@ -113,25 +113,25 @@ export const FLOW_LABELS = {
 export const PLATFORM_META = {
   telegram: {
     name: 'Telegram',
-    bgHeader: 'bg-sky-50/70 border-sky-200/80',
-    dotClass: 'bg-sky-500',
-    avatarBg: 'bg-sky-100 text-sky-800 border-sky-200',
+    bgHeader: 'bg-white border-[#e5e3dc]',
+    dotClass: 'bg-[#2563eb]',
+    avatarBg: 'bg-[#f2f1ec] text-[#14161a] border-[#e5e3dc]',
     badgeText: 'Telegram',
     badgeVariant: 'info'
   },
   zalo: {
     name: 'Zalo OA',
-    bgHeader: 'bg-blue-50/70 border-blue-200/80',
-    dotClass: 'bg-blue-600',
-    avatarBg: 'bg-blue-100 text-blue-800 border-blue-200',
+    bgHeader: 'bg-white border-[#e5e3dc]',
+    dotClass: 'bg-[#14161a]',
+    avatarBg: 'bg-[#f2f1ec] text-[#14161a] border-[#e5e3dc]',
     badgeText: 'Zalo OA · Mô phỏng',
-    badgeVariant: 'info'
+    badgeVariant: 'secondary'
   },
   whatsapp: {
     name: 'WhatsApp',
-    bgHeader: 'bg-emerald-50/70 border-emerald-200/80',
-    dotClass: 'bg-emerald-500',
-    avatarBg: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    bgHeader: 'bg-white border-[#e5e3dc]',
+    dotClass: 'bg-[#087868]',
+    avatarBg: 'bg-[#f2f1ec] text-[#14161a] border-[#e5e3dc]',
     badgeText: 'WhatsApp · Mô phỏng',
     badgeVariant: 'success'
   }
@@ -143,7 +143,7 @@ export function renderRichText(text = '') {
     const parts = line.split(/(\*\*[^*]+\*\*|~~[^~]+~~|https?:\/\/[^\s]+)/g);
     const children = parts.map((part, idx) => {
       if (part.startsWith('**') && part.endsWith('**')) {
-        return React.createElement('strong', { key: idx, className: 'font-semibold' }, part.slice(2, -2));
+        return React.createElement('strong', { key: idx, className: 'font-semibold text-[#14161a]' }, part.slice(2, -2));
       }
       if (part.startsWith('~~') && part.endsWith('~~')) {
         return React.createElement('s', { key: idx, className: 'opacity-65' }, part.slice(2, -2));
@@ -156,7 +156,7 @@ export function renderRichText(text = '') {
             href: part,
             target: '_blank',
             rel: 'noreferrer',
-            className: 'underline decoration-dotted break-all font-medium text-sky-700 hover:text-sky-900'
+            className: 'underline decoration-dotted break-all font-medium text-[#2563eb] hover:opacity-80'
           },
           part
         );

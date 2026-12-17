@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "stagecraft.ui-lock.v1",
+  "projectName": "Busynezz Booking",
+  "marketingStyleId": "editorial-monochrome-light",
+  "appStyleId": "attio",
+  "overrides": {
+    "accent": "#2563eb",
+    "radiusScale": [
+      8,
+      12,
+      9999
+    ]
+  },
+  "allowedRadii": [
+    8,
+    12,
+    9999
+  ],
+  "lockedAt": "2026-12-17T08:19:25.576Z"
+}
