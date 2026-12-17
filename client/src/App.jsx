@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Cpu,
   ExternalLink,
   Layers,
   Lock,
@@ -49,6 +50,7 @@ import CatalogTab from './components/CatalogTab.jsx';
 import FlowsTab from './components/FlowsTab.jsx';
 import InboxTab from './components/InboxTab.jsx';
 import AttributionTab from './components/AttributionTab.jsx';
+import IntentEngineTab from './components/IntentEngineTab.jsx';
 
 function cleanRepId(value) {
   return String(value || 'main')
@@ -652,6 +654,14 @@ export default function App() {
       icon: BarChart3,
       badge: kpis?.confirmedBookingsCount ? `${kpis.confirmedBookingsCount} chốt` : '',
       badgeVariant: 'success'
+    },
+    {
+      id: 'intent_engine',
+      label: 'Bộ lọc BE & Tự học AI',
+      shortLabel: 'BE & AI',
+      icon: Cpu,
+      badge: overview?.intentEngineSummary ? `${overview.intentEngineSummary.beHitRatePct}% BE` : '0 Token',
+      badgeVariant: 'info'
     }
   ];
 
@@ -1218,11 +1228,21 @@ export default function App() {
               onOpenLeadThread={handleOpenLeadThread}
             />
           )}
+
+          {activeTab === 'intent_engine' && activeBrand && (
+            <IntentEngineTab
+              repId={repId}
+              salesPin={salesPin}
+              realtimeTick={realtimeTick}
+              activeBrand={activeBrand}
+              onReloadOverview={() => loadOverview(repId, activeBrandId, attributionScope, selectedLeadId, { silent: true })}
+            />
+          )}
         </main>
       </div>
 
       {/* Mobile Fixed Bottom Navigation Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur grid grid-cols-4 h-16 px-1">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur grid grid-cols-5 h-16 px-1">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

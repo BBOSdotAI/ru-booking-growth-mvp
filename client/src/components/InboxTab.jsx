@@ -633,10 +633,23 @@ export default function InboxTab({
                   const isCustomer = m.sender_role === 'customer';
                   const isStaff = m.sender_role === 'staff';
                   const vietQrUrl = m.tag && m.tag.startsWith('vietqr:') ? m.tag.slice('vietqr:'.length) : '';
+                  const tierCode = m.tag && m.tag.startsWith('tier:') ? m.tag.slice('tier:'.length) : '';
+                  const tierBadgeMap = {
+                    BE_KEYWORD: { label: 'BE Keyword · 0 token', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                    BE_LEARNED: { label: 'BE Tự học · 0 token', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                    AI_DISTILLED: { label: 'AI Backup · +1 Rule BE', cls: 'bg-violet-50 text-violet-700 border-violet-200' },
+                    AI_BACKUP: { label: 'AI Backup', cls: 'bg-sky-50 text-sky-700 border-sky-200' }
+                  };
+                  const tierMeta = tierBadgeMap[tierCode] || null;
                   return (
                     <div key={m.id} className={`flex flex-col ${isCustomer ? 'items-start' : 'items-end'}`}>
-                      <div className="text-[10px] font-medium text-slate-400 mb-1 px-1 flex items-center gap-1">
+                      <div className="text-[10px] font-medium text-slate-400 mb-1 px-1 flex flex-wrap items-center gap-1.5">
                         <span>{isCustomer ? activeLead.full_name : isStaff ? 'Chuyên viên 1-1' : 'AI Trợ lý'}</span>
+                        {tierMeta && (
+                          <span className={`inline-flex items-center rounded-full border px-1.5 py-0 text-[9px] font-semibold ${tierMeta.cls}`}>
+                            {tierMeta.label}
+                          </span>
+                        )}
                         <span>· {m.created_at?.slice(11, 16)}</span>
                       </div>
                       <div

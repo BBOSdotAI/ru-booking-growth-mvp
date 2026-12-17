@@ -1202,6 +1202,7 @@ export async function handleCustomerAction({
     .reverse();
 
   const intent = await consultBudgetAndIntent({
+    repId: lead.rep_id || 'main',
     brand,
     userText: text,
     draft,
@@ -1289,12 +1290,13 @@ export async function handleCustomerAction({
   }));
   buttons.push({ label: '👩‍💼 Chat 1-1 với Nhân viên', data: scopedCb(brand.id, 'handoff') });
 
+  const resolvedTag = intent.resolutionMeta?.tier ? `tier:${intent.resolutionMeta.tier}` : 'ai_consult';
   return deliverToCustomer(
     lead,
     'bot',
     intent.aiText || buildBrandWelcomeMenu(brand).text,
     buttons,
-    'ai_consult'
+    resolvedTag
   );
 }
 

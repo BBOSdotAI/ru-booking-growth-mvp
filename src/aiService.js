@@ -9,6 +9,15 @@ import {
   getTodayVnIso,
   getUpcomingFridayIso
 } from './catalogData.js';
+import {
+  evaluateRadarMessage,
+  extractBudgetVnd,
+  extractGuestsCount,
+  matchBestSkusForText,
+  resolveChatIntent
+} from './intentEngine.js';
+
+export { extractBudgetVnd, extractGuestsCount, matchBestSkusForText };
 
 function getLlmProvider() {
   if (process.env.GEMINI_API_KEY?.trim()) return 'gemini';
@@ -92,77 +101,8 @@ function buildCatalogGuardPrompt(brand) {
   );
 }
 
-export function extractBudgetVnd(text = '') {
-  const lower = String(text).toLowerCase();
-
-  const tyMatch = lower.match(/(\d+(?:[.,]\d+)?)\s*(?:tỷ|ty)\b/);
-  if (tyMatch) {
-    return Math.round(Number(tyMatch[1].replace(',', '.')) * 1_000_000_000);
-  }
-
-  const trShort = lower.match(/(\d+)\s*tr\s*(\d{1,2})\b/);
-  if (trShort) {
-    const frac = trShort[2].length === 1 ? Number(trShort[2]) / 10 : Number(trShort[2]) / 100;
-    return Math.round((Number(trShort[1]) + frac) * 1_000_000);
-  }
-
-  const trMatch = lower.match(/(\d+(?:[.,]\d+)?)\s*(?:triệu|trieu|tr|m)\b/);
-  if (trMatch) {
-    return Math.round(Number(trMatch[1].replace(',', '.')) * 1_000_000);
-  }
-
-  const kMatch = lower.match(/(\d+(?:[.,]\d+)?)\s*k\b/);
-  if (kMatch) {
-    return Math.round(Number(kMatch[1].replace(',', '.')) * 1_000);
-  }
-
-  return 0;
-}
-
-export function extractGuestsCount(text = '') {
-  const lower = String(text).toLowerCase();
-  const m = lower.match(/(\d+)\s*(?:khách|người lớn|người|pax|nhân sự|bạn|ng)\b/);
-  if (m) return Math.min(20, Math.max(1, Number(m[1])));
-  if (/gia đình|vợ chồng.*con|nhóm/.test(lower)) return 4;
-  if (/cặp đôi|2 đứa|vợ chồng|honeymoon|kỷ niệm/.test(lower)) return 2;
-  return 0;
-}
-
-export function matchBestSkusForText(brand, text = '', budgetVnd = 0, guestsCount = 0) {
-  const lower = String(text).toLowerCase();
-  const candidates = brand.skus.filter((s) => !s.isAddon);
-
-  const explicit = candidates.find((s) => lower.includes(s.code.toLowerCase()));
-  if (explicit) return [explicit];
-
-  const scored = candidates.map((s) => {
-    let score = 0;
-    const nameTokens = s.name.toLowerCase().split(/[\s—\-()]+/).filter((w) => w.length >= 2);
-    for (const tok of nameTokens) {
-      if (lower.includes(tok)) score += 15;
-    }
-    if (s.district && lower.includes(s.district.toLowerCase())) score += 25;
-    if (/gia đình|4 người|trẻ nhỏ/.test(lower) && (s.maxGuests || 0) >= 4) score += 20;
-    if (/kỷ niệm|honeymoon|lãng mạn|cặp đôi/.test(lower) && (s.isPackage || /romantic|honeymoon/i.test(s.name))) score += 25;
-    if (/văn phòng|office|startup|công ty|team/.test(lower) && /office|building/i.test(s.name)) score += 25;
-    if (/shop|mặt bằng|showroom|cửa hàng/.test(lower) && /shopfront|building/i.test(s.name)) score += 25;
-    if (/vai gáy|cổ vai|45 phút|nhanh/.test(lower) && /head|shoulder/i.test(s.name)) score += 25;
-    if (/massage|thư giãn|tinh dầu/.test(lower) && /aromatherapy|body/i.test(s.name)) score += 20;
-    if (/mặt|da|facial/.test(lower) && /facial/i.test(s.name)) score += 20;
-
-    if (guestsCount > 0 && s.maxGuests && s.maxGuests < guestsCount) {
-      score -= 40;
-    }
-    if (budgetVnd > 0) {
-      const diffRatio = Math.abs(s.price - budgetVnd) / Math.max(1, budgetVnd);
-      if (s.price <= budgetVnd * 1.15) score += 20;
-      score += Math.max(0, 20 - Math.round(diffRatio * 20));
-    }
-    return { sku: s, score };
-  });
-
-  scored.sort((a, b) => b.score - a.score || a.sku.price - b.sku.price);
-  return scored.map((x) => x.sku);
+export async function runOptionalLlmWithBrand(brand, prompt) {
+  return callOptionalLlm(buildCatalogGuardPrompt(brand), prompt);
 }
 
 export async function generatePromoPost({
@@ -246,9 +186,30 @@ export async function analyzeRadarPost({
 }) {
   const cleanRep = normalizeRepId(repId);
   const brand = getBrand(brandId);
-  const budgetHint = extractBudgetVnd(messageText);
-  const guestsHint = extractGuestsCount(messageText) || 2;
-  const matched = matchBestSkusForText(brand, messageText, budgetHint, guestsHint)[0] || brand.skus[0];
+
+  const clickId = `cid_r_${crypto.randomBytes(3).toString('hex')}`;
+  const radarEval = await evaluateRadarMessage({
+    repId: cleanRep,
+    brand,
+    groupName,
+    authorName,
+    messageText,
+    utmUrl: '__UTM_URL__',
+    callLlmFn: (prompt) => callOptionalLlm(buildCatalogGuardPrompt(brand), prompt)
+  });
+
+  if (radarEval.blockedNoise) {
+    return {
+      blockedNoise: true,
+      reason: radarEval.reason,
+      resolutionMeta: radarEval.resolutionMeta
+    };
+  }
+
+  const matched = radarEval.matchedSku || brand.skus[0];
+  const budgetHint = radarEval.budgetHint || 0;
+  const guestsHint = radarEval.guestsHint || 2;
+  const utmUrl = `${baseUrl}/go?cid=${clickId}&rep=${cleanRep}&brand=${brand.id}&sku=${matched.code}&flow=radar&utm_source=telegram_radar&utm_medium=community_reply&utm_campaign=radar_${brand.id}`;
 
   const today = getTodayVnIso();
   const isWeekendMention = /cuối tuần|thứ 6|thứ 7|chủ nhật|t6|t7|weekend/i.test(messageText);
@@ -261,9 +222,6 @@ export async function analyzeRadarPost({
     (guestsHint ? ` (${guestsHint} khách)` : '') +
     (budgetHint > 0 ? `, ngân sách ~${formatPriceCompact(budgetHint)}` : '') +
     ` → Gợi ý khớp ${matched.code} ${matched.name} (${formatVnd(matched.price)}).`;
-
-  const clickId = `cid_r_${crypto.randomBytes(3).toString('hex')}`;
-  const utmUrl = `${baseUrl}/go?cid=${clickId}&rep=${cleanRep}&brand=${brand.id}&sku=${matched.code}&flow=radar&utm_source=telegram_radar&utm_medium=community_reply&utm_campaign=radar_${brand.id}`;
 
   db.prepare(`
     INSERT INTO utm_clicks (
@@ -288,18 +246,9 @@ export async function analyzeRadarPost({
     })
   );
 
-  let replyBody =
-    `Chào ${authorName}, bên ${brand.shortName} (${brand.address || brand.location}) đang có **${matched.code} — ${matched.name}** giá chuẩn **${formatVnd(matched.price)}/${matched.unit}** rất hợp nhu cầu mình ạ. ` +
-    `Anh/chị bấm link riêng này để kiểm tra lịch trống thực tế & giữ chỗ nhé:\n👉 ${utmUrl}`;
-
-  const llmText = await callOptionalLlm(
-    buildCatalogGuardPrompt(brand),
-    `Khách "${authorName}" hỏi trong group "${groupName}": "${messageText}".\n` +
-      `Hãy viết 2 câu trả lời tự nhiên, không spam, gợi ý đúng mã ${matched.code} (${matched.name}, giá ${formatVnd(matched.price)}/${matched.unit}) và mời bấm link kiểm tra lịch trống (không tự bịa link).`
-  );
-  if (llmText) {
-    replyBody = `${llmText}\n👉 ${utmUrl}`;
-  }
+  const replyBody = radarEval.replyBody.includes('__UTM_URL__')
+    ? radarEval.replyBody.replace('__UTM_URL__', utmUrl)
+    : radarEval.replyBody;
 
   const info = db.prepare(`
     INSERT INTO radar_opportunities (
@@ -325,90 +274,31 @@ export async function analyzeRadarPost({
   );
 
   return {
+    blockedNoise: false,
     opportunity: db.prepare('SELECT * FROM radar_opportunities WHERE id = ?').get(info.lastInsertRowid),
     matchedSku: matched,
-    usedLlm: Boolean(llmText)
+    usedLlm: radarEval.usedLlm,
+    resolutionMeta: radarEval.resolutionMeta
   };
 }
 
-export async function consultBudgetAndIntent({ brand, userText, draft = {}, history = [] }) {
-  const lower = String(userText || '').toLowerCase();
-
-  // Strictly match explicit handoff intents (never match "nhân viên văn phòng" or "hợp đồng thuê tối thiểu bao lâu")
-  const handoffRequested =
-    /(?:gặp|nói chuyện|chuyển|kết nối|nhờ|gọi|xin gặp)\s*(?:nhân viên|lễ tân|chuyên viên|sale|người thật|quản lý)|tư vấn trực tiếp|chat\s*1-?1|talk to (?:human|staff)|xuất\s*(?:hoá|hóa)\s*đơn\s*(?:vat|đỏ)|chiết khấu đoàn/i.test(lower);
-
-  const optOutRequested =
-    /^\/stop\b|đừng nhắn nữa|ngừng nhắn|tắt thông báo|huỷ nhận tin|hủy nhận tin/i.test(lower);
-
-  const cancelRequested =
-    !optOutRequested &&
-    (/(?:^|\s)(?:huỷ|hủy|cancel)\s*(?:đặt|phòng|lịch|đơn|booking)/i.test(lower) ||
-      /^(?:huỷ|hủy|cancel)(?:\s+giúp|\s+nhé|\s+luôn)?$/i.test(lower.trim()));
-
-  const rescheduleRequested =
-    /(?:dời lịch|đổi lịch|đổi ngày|dời ngày|chuyển ngày|reschedule)/i.test(lower);
-
-  const confirmRequested =
-    /^(?:ok|oke|okay|ừ|dạ|vâng|chốt|đặt|đồng ý|confirm|giữ giúp|giữ phòng|đặt luôn)(?:\s+.*)?$/i.test(lower.trim()) &&
-    /(?:chốt|đặt|giữ|xác nhận|đồng ý|ok|oke|confirm)/i.test(lower);
-
-  const budgetVnd = extractBudgetVnd(userText);
-  const guestsCount = extractGuestsCount(userText);
-  const matchedSkus = matchBestSkusForText(brand, userText, budgetVnd, guestsCount || draft.guestsCount || 0).slice(0, 3);
-
-  const isFaqQuestion = /(địa chỉ|ở đâu|chỗ nào|đậu xe|đỗ xe|ô tô|xe hơi|trẻ em|check-?in|check-?out|mấy giờ|hợp đồng|đặt cọc|vat|hotline|số điện thoại|sdt)/i.test(lower);
-
-  let aiText = '';
-  if (!handoffRequested && !optOutRequested && !cancelRequested && !rescheduleRequested) {
-    const top = matchedSkus[0] || brand.skus[0];
-    const histText = history
-      .slice(-4)
-      .map((m) => `${m.sender_role === 'customer' ? 'Khách' : 'Bot'}: ${m.text}`)
-      .join('\n');
-
-    const llmReply = await callOptionalLlm(
-      buildCatalogGuardPrompt(brand),
-      `Lịch sử gần nhất:\n${histText || '(Mới bắt đầu)'}\n\n` +
-        `Khách vừa nhắn: "${userText}".\n` +
-        (isFaqQuestion
-          ? `Hãy trả lời chính xác câu hỏi thông tin/chính sách/địa chỉ của khách từ dữ liệu đã cung cấp (<= 3 câu), sau đó mời chọn dịch vụ nếu cần.`
-          : `Gợi ý tối đa 2 lựa chọn phù hợp nhất (ưu tiên ${top.code} - ${top.name} giá ${formatVnd(top.price)}/${top.unit}) và hỏi tiếp ngày/giờ để kiểm tra kho trống. Trả lời ngắn gọn <= 3 câu.`)
-    );
-
-    if (llmReply) {
-      aiText = llmReply;
-    } else if (isFaqQuestion) {
-      aiText =
-        `📍 **Thông tin ${brand.name}:**\n` +
-        `• Địa chỉ: **${brand.address || brand.location}** (Hotline: ${brand.hotline || '1900 8868'})\n` +
-        `• Chính sách: ${brand.policies}\n` +
-        `• Ghi chú: ${brand.faqNotes || 'Hỗ trợ đặt lịch & giữ chỗ trực tiếp ngay tại đây.'}\n\n` +
-        `Anh/chị có thể chọn dịch vụ bên dưới để kiểm tra lịch trống ngay:`;
-    } else {
-      const lines = matchedSkus.slice(0, 2).map(
-        (s) => `• **${s.code} — ${s.name}**: **${formatVnd(s.price)}** / ${s.unit} (tối đa ${s.maxGuests || 4} khách)`
-      );
-      aiText =
-        (budgetVnd > 0
-          ? `Với ngân sách khoảng **${formatPriceCompact(budgetVnd)}**, ${brand.shortName} gợi ý lựa chọn phù hợp nhất:\n`
-          : `Dạ ${brand.shortName} gợi ý nhanh theo nhu cầu của anh/chị:\n`) +
-        lines.join('\n') +
-        `\nAnh/chị chọn mã bên dưới để kiểm tra lịch trống thực tế nhé:`;
-    }
-  }
-
-  return {
-    handoffRequested,
-    optOutRequested,
-    cancelRequested,
-    rescheduleRequested,
-    confirmRequested,
-    budgetVnd,
-    guestsCount,
-    matchedSkus,
-    aiText
-  };
+export async function consultBudgetAndIntent({
+  repId = 'main',
+  brand,
+  userText,
+  draft = {},
+  history = [],
+  channelContext = 'chat'
+}) {
+  return resolveChatIntent({
+    repId,
+    brand,
+    userText,
+    draft,
+    history,
+    channelContext,
+    callLlmFn: (prompt) => callOptionalLlm(buildCatalogGuardPrompt(brand), prompt)
+  });
 }
 
 export function buildNurtureCopy({ brand, lead, stepKey = '+30p', offerSkuCode = '', baseUrl = 'http://localhost:3456' }) {

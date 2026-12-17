@@ -174,7 +174,12 @@ export default function FlowsTab({
       });
       const data = await res.json();
       if (data.ok) {
-        setFeedbackMsg(`Radar đã khớp nhu cầu với ${data.matchedSku?.code} kèm link mời UTM.`);
+        if (data.blockedNoise) {
+          setFeedbackMsg(data.reason || 'BE tự động lọc bỏ tin quảng cáo / tuyển dụng (0 token AI).');
+        } else {
+          const tierTag = data.resolutionMeta?.tokensEstimated === 0 ? ' (BE 0 token)' : ' (AI Backup)';
+          setFeedbackMsg(`Radar đã khớp nhu cầu với ${data.matchedSku?.code} kèm link mời UTM${tierTag}.`);
+        }
         await onReload();
       }
     } finally {

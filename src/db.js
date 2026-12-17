@@ -208,6 +208,42 @@ db.exec(`
     utm_url TEXT DEFAULT '',
     created_at TEXT DEFAULT (datetime('now', '+7 hours'))
   );
+
+  CREATE TABLE IF NOT EXISTS be_intent_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_type TEXT NOT NULL DEFAULT 'industry',
+    scope_value TEXT NOT NULL DEFAULT 'ALL',
+    intent_type TEXT NOT NULL,
+    keywords_json TEXT NOT NULL,
+    target_value TEXT DEFAULT '',
+    guests_hint INTEGER DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'SEED',
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    confidence REAL DEFAULT 1.0,
+    hit_count INTEGER DEFAULT 0,
+    sample_utterance TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now', '+7 hours')),
+    updated_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
+  CREATE TABLE IF NOT EXISTS intent_telemetry_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rep_id TEXT DEFAULT 'main',
+    brand_id TEXT NOT NULL,
+    channel_context TEXT NOT NULL DEFAULT 'chat',
+    raw_text TEXT NOT NULL,
+    normalized_text TEXT NOT NULL,
+    resolved_tier TEXT NOT NULL,
+    detected_intent TEXT NOT NULL,
+    matched_rule_id INTEGER DEFAULT 0,
+    matched_sku TEXT DEFAULT '',
+    confidence REAL DEFAULT 0,
+    latency_ms INTEGER DEFAULT 1,
+    tokens_estimated INTEGER DEFAULT 0,
+    tokens_saved INTEGER DEFAULT 0,
+    distilled_rule_id INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
 `);
 
 function ensureColumn(table, col, defSql) {

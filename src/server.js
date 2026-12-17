@@ -42,7 +42,15 @@ import {
   recordBookingDeposit,
   rescheduleBooking
 } from './bookingEngine.js';
-import { analyzeRadarPost, extractCustomBrandFromInput, generatePromoPost } from './aiService.js';
+import { analyzeRadarPost, extractCustomBrandFromInput, generatePromoPost, runOptionalLlmWithBrand } from './aiService.js';
+import {
+  ensureIntentEngineSeeded,
+  evaluateRadarMessage,
+  getIntentEngineDashboard,
+  getIntentEngineSummary,
+  normalizeViText,
+  resolveChatIntent
+} from './intentEngine.js';
 import {
   handleCustomerAction,
   notifyLeadBookingUpdate,
@@ -592,7 +600,8 @@ function buildOverviewPayload(repId = 'main', brandId = '', scope = 'brand', ori
     radarOpportunities,
     leads: brandLeads,
     bookings: scopedBookings,
-    nurtureLogs
+    nurtureLogs,
+    intentEngineSummary: getIntentEngineSummary()
   };
 }
 
@@ -1101,6 +1110,147 @@ const server = http.createServer(async (req, res) => {
       resetRepDemoData(originUrl, repId);
       broadcastEvent(repId, { type: 'demo_reset', repId });
       return sendJson(res, 200, { ok: true, repId });
+    }
+
+    // 10B. 2-Tier BE Keyword & Self-Distilling AI Flywheel APIs
+    if (req.method === 'GET' && pathname === '/api/intent-engine') {
+      const brandParam = rawUrl.searchParams.get('brand') || '';
+      const filterBrand = brandParam && brandParam !== 'all' ? brandParam : '';
+      return sendJson(res, 200, { ok: true, ...getIntentEngineDashboard(filterBrand) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/intent-engine/test') {
+      const body = await readJsonBody(req);
+      const cleanText = String(body.text || '').trim();
+      if (!cleanText) return sendJson(res, 400, { error: 'Vui lòng nhập câu hỏi hoặc tin nhắn để kiểm thử.' });
+      const cleanRep = normalizeRepId(body.repId || 'main');
+      const brand = getBrand(body.brandId || '');
+      const channelContext = body.channelContext === 'radar' ? 'radar' : 'sandbox';
+
+      if (channelContext === 'radar') {
+        const resData = await evaluateRadarMessage({
+          repId: cleanRep,
+          brand,
+          groupName: 'Sandbox Cộng đồng',
+          authorName: 'Khách thử nghiệm',
+          messageText: cleanText,
+          utmUrl: `${originUrl}/go?rep=${cleanRep}&brand=${brand.id}&flow=radar`,
+          callLlmFn: (prompt) => runOptionalLlmWithBrand(brand, prompt)
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          mode: 'radar',
+          blockedNoise: Boolean(resData.blockedNoise),
+          reason: resData.reason || '',
+          reply: resData.replyBody || '',
+          matchedSku: resData.matchedSku || null,
+          budgetVnd: resData.budgetHint || 0,
+          guestsCount: resData.guestsHint || 0,
+          trace: resData.resolutionMeta,
+          ...getIntentEngineDashboard()
+        });
+      }
+
+      const resData = await resolveChatIntent({
+        repId: cleanRep,
+        brand,
+        userText: cleanText,
+        channelContext: 'sandbox',
+        callLlmFn: (prompt) => runOptionalLlmWithBrand(brand, prompt)
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        mode: 'chat',
+        blockedNoise: false,
+        reply: resData.aiText,
+        matchedSku: resData.matchedSkus?.[0] || null,
+        matchedSkus: resData.matchedSkus || [],
+        budgetVnd: resData.budgetVnd || 0,
+        guestsCount: resData.guestsCount || 0,
+        trace: resData.resolutionMeta,
+        ...getIntentEngineDashboard()
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/intent-engine/rules') {
+      ensureIntentEngineSeeded();
+      const body = await readJsonBody(req);
+      const scopeType = ['global', 'industry', 'brand'].includes(body.scopeType) ? body.scopeType : 'industry';
+      const scopeValue = String(body.scopeValue || 'ROOM_NIGHT').trim();
+      const intentType = [
+        'RECOMMEND_SKU',
+        'FAQ_TOPIC',
+        'MENU_OVERVIEW',
+        'HANDOFF_STAFF',
+        'RADAR_BUYER_SIGNAL',
+        'RADAR_NOISE_BLOCK'
+      ].includes(body.intentType)
+        ? body.intentType
+        : 'RECOMMEND_SKU';
+
+      const rawKeywords = Array.isArray(body.keywords)
+        ? body.keywords
+        : String(body.keywords || '').split(/[,;\n]+/);
+      const keywords = Array.from(
+        new Set(rawKeywords.map((k) => normalizeViText(k)).filter((k) => k.length >= 2))
+      ).slice(0, 12);
+      if (keywords.length === 0) {
+        return sendJson(res, 400, { error: 'Cần ít nhất 1 từ khoá hoặc cụm từ hợp lệ.' });
+      }
+
+      const info = db.prepare(`
+        INSERT INTO be_intent_rules (
+          scope_type, scope_value, intent_type, keywords_json, target_value,
+          guests_hint, source, status, confidence, hit_count, sample_utterance
+        ) VALUES (?, ?, ?, ?, ?, ?, 'MANUAL', 'ACTIVE', 1.0, 0, ?)
+      `).run(
+        scopeType,
+        scopeType === 'global' ? 'ALL' : scopeValue,
+        intentType,
+        JSON.stringify(keywords),
+        String(body.targetValue || '').trim(),
+        Number(body.guestsHint || 0),
+        String(body.sampleUtterance || '').slice(0, 200)
+      );
+      return sendJson(res, 200, { ok: true, ruleId: Number(info.lastInsertRowid), ...getIntentEngineDashboard() });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/intent-engine/rules/') && pathname.endsWith('/toggle')) {
+      const ruleId = Number(pathname.replace('/api/intent-engine/rules/', '').replace('/toggle', ''));
+      const body = await readJsonBody(req);
+      const existing = db.prepare('SELECT * FROM be_intent_rules WHERE id = ?').get(ruleId);
+      if (!existing) return sendJson(res, 404, { error: 'Không tìm thấy quy tắc BE' });
+
+      if (body.action === 'promote_industry') {
+        const fallbackArchetype =
+          existing.scope_type === 'brand' ? getBrand(existing.scope_value).archetype : 'ROOM_NIGHT';
+        const nextArch = ['ROOM_NIGHT', 'TIME_SLOT', 'VIEWING_APPOINTMENT'].includes(body.archetype)
+          ? body.archetype
+          : fallbackArchetype;
+        db.prepare(`
+          UPDATE be_intent_rules
+          SET scope_type = 'industry', scope_value = ?, updated_at = datetime('now', '+7 hours')
+          WHERE id = ?
+        `).run(nextArch, ruleId);
+      } else {
+        const nextStatus = existing.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
+        db.prepare(`UPDATE be_intent_rules SET status = ?, updated_at = datetime('now', '+7 hours') WHERE id = ?`).run(
+          nextStatus,
+          ruleId
+        );
+      }
+      const updated = db.prepare('SELECT * FROM be_intent_rules WHERE id = ?').get(ruleId);
+      return sendJson(res, 200, { ok: true, rule: updated, ...getIntentEngineDashboard() });
+    }
+
+    if (req.method === 'DELETE' && pathname.startsWith('/api/intent-engine/rules/')) {
+      const ruleId = Number(pathname.replace('/api/intent-engine/rules/', ''));
+      const body = await readJsonBody(req);
+      if (!verifySalesPin(req, rawUrl, body)) {
+        return sendJson(res, 403, { error: 'Mã PIN Sales không đúng (mặc định: 8888)' });
+      }
+      const info = db.prepare('DELETE FROM be_intent_rules WHERE id = ?').run(ruleId);
+      return sendJson(res, 200, { ok: true, deleted: info.changes > 0, ...getIntentEngineDashboard() });
     }
 
     // 11. Serve React SPA
