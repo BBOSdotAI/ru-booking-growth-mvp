@@ -194,6 +194,7 @@ export function createInitialContext(brandId = 'still_saigon', nowIso = getToday
       email: ''
     },
     pendingClarifications: [],
+    pendingDateConfirmation: null,
     handledMessageIds: [],
     turnIndex: 0
   };
@@ -216,6 +217,7 @@ export function normalizeContext(raw = {}, brandId = 'still_saigon', nowIso = ge
     orderedRecommendations: Array.isArray(raw.orderedRecommendations) ? [...raw.orderedRecommendations] : [],
     rejectedSkus: Array.isArray(raw.rejectedSkus) ? [...raw.rejectedSkus] : [],
     pendingClarifications: Array.isArray(raw.pendingClarifications) ? [...raw.pendingClarifications] : [],
+    pendingDateConfirmation: raw.pendingDateConfirmation || null,
     handledMessageIds: Array.isArray(raw.handledMessageIds) ? [...raw.handledMessageIds] : []
   };
 }
@@ -257,7 +259,10 @@ export function extractBudgetConstraint(raw = '', norm = '', existing = {}) {
   };
 
   let unitDetected = '';
-  if (/(?:\/\s*dem|\/\s*night|moi dem|moi toi|\b1\s*toi\b|1 dem|per night|a night|nightly|1 night)/.test(norm)) {
+  if (
+    /(?:\/\s*dem|\/\s*night|moi dem|moi toi|\b1\s*toi\b|1 dem|per night|a night|nightly|1 night)/.test(norm) ||
+    /^(?:moi dem|1 dem|theo dem|tinh theo dem|per night)[!.,?\s]*$/.test(norm)
+  ) {
     unitDetected = 'per_night';
   } else if (/(?:tong|ca chuyen|tron goi|for \d+ nights|cho \d+ dem|all in|total stay|total budget|ca ky nghi)/.test(norm)) {
     unitDetected = 'total_stay';
@@ -304,12 +309,38 @@ export function extractBudgetConstraint(raw = '', norm = '', existing = {}) {
   }
 
   if (moneyMatches.length > 0) {
-    const val = moneyMatches[0];
+    const rawVal = moneyMatches[0];
+    let val = rawVal;
+    let additiveAltVnd = null;
+    if (
+      existing?.amountVnd > 0 &&
+      /(?:tang them|cong them|bo sung them|them ngan sach)\b/.test(norm) &&
+      !/(?:tang len|nang len|len muc|doi sang|sua thanh)/.test(norm)
+    ) {
+      if (rawVal <= existing.amountVnd) {
+        val = existing.amountVnd + rawVal;
+      } else {
+        val = rawVal;
+        additiveAltVnd = existing.amountVnd + rawVal;
+      }
+    }
     result.found = true;
     result.amountVnd = val;
     result.maxVnd = val;
+    if (additiveAltVnd) result.additiveAltVnd = additiveAltVnd;
     result.hardness = hardness;
-    result.unit = unitDetected || 'unknown';
+    result.unit = unitDetected || (existing?.unit && existing.unit !== 'unknown' ? existing.unit : 'unknown');
+    return result;
+  }
+
+  if (unitDetected && existing?.amountVnd > 0 && existing?.unit === 'unknown') {
+    result.found = true;
+    result.amountVnd = existing.amountVnd;
+    result.maxVnd = existing.maxVnd || existing.amountVnd;
+    result.minVnd = existing.minVnd || null;
+    result.unit = unitDetected;
+    result.hardness = existing.hardness || 'soft';
+    result.unitClarifiedOnly = true;
     return result;
   }
 
@@ -532,11 +563,14 @@ export function extractDatesAndNights(raw = '', norm = '', nowIso = getTodayVnIs
     return out;
   }
 
-  if (/\b(cuoi tuan nay|weekend|t6\s*(?:-|den)?\s*cn|thu 6.*chu nhat|t7\s*(?:-|den)?\s*cn)\b/.test(norm)) {
+  if (
+    /\b(cuoi tuan(?: nay| toi)?|weekend|t6\s*(?:-|den)?\s*cn|thu 6.*chu nhat|t7\s*(?:-|den)?\s*cn)\b/.test(norm) &&
+    !/(?:phu thu|tang gia|surcharge|cong phi|gia khac)/.test(norm)
+  ) {
     const isSat = /\b(thu 7|t7|saturday)\b/.test(norm) && !/\b(thu 6|t6)\b/.test(norm);
     const fri = getUpcomingFridayIso(nowIso);
     const ci = isSat ? addDaysIso(fri, 1) : fri;
-    const n = out.nights || (/\bcn\b/.test(norm) && !isSat ? 2 : 1);
+    const n = out.nights || (isSat ? 1 : 2);
     out.found = true;
     out.weekendRequested = true;
     out.checkInDate = ci;
@@ -608,11 +642,17 @@ export function resolveReferencedSku(raw = '', norm = '', brand, context) {
     if (/\b(dau tien|thu 1|thu nhat|so 1|option 1|first one|phong dau|cai 1)\b/.test(norm) && recs[0]) {
       return { sku: recs[0], source: 'ordinal_1' };
     }
-    if (/\b(re hon|thap hon|tiet kiem hon|cheaper)\b/.test(norm)) {
+    if (
+      recs.length >= 2 &&
+      /(?:lay|chon|book|chot)\s+(?:cai|phong|loai|option)\s+(?:re hon|thap hon|tiet kiem hon)/.test(norm)
+    ) {
       const sorted = [...recs].sort((a, b) => a.price - b.price);
       return { sku: sorted[0], source: 'comparative_cheaper' };
     }
-    if (/\b(dat hon|cao hon|xin hon|rong hon|better|higher|bigger)\b/.test(norm)) {
+    if (
+      recs.length >= 2 &&
+      /(?:lay|chon|book|chot)\s+(?:cai|phong|loai|option)\s+(?:dat hon|cao hon|xin hon|rong hon|better|higher|bigger)/.test(norm)
+    ) {
       const sorted = [...recs].sort((a, b) => b.price - a.price);
       return { sku: sorted[0], source: 'comparative_higher' };
     }
@@ -777,7 +817,7 @@ function filterCandidateSkus(brand, reqs, budget, inventoryLookup, checkInDate, 
   return results;
 }
 
-function validateAndSanitizeReply({ replyText, knowledgeMap }) {
+export function validateAndSanitizeReply({ replyText, knowledgeMap = {} }) {
   let clean = String(replyText || '').trim();
   const flags = [];
   const unverifiedStrings = [
@@ -855,6 +895,7 @@ export function runSalesHarnessTurn({
       nextCtx.referencedSku !== ctx.referencedSku ||
       nextCtx.optedOut !== ctx.optedOut ||
       nextCtx.humanTakeover !== ctx.humanTakeover ||
+      JSON.stringify(nextCtx.pendingDateConfirmation) !== JSON.stringify(ctx.pendingDateConfirmation) ||
       JSON.stringify(nextCtx.requirements) !== JSON.stringify(ctx.requirements) ||
       JSON.stringify(nextCtx.budget) !== JSON.stringify(ctx.budget)
     ) {
@@ -968,8 +1009,10 @@ export function runSalesHarnessTurn({
   }
 
   // 3. OPT-OUT / STOP GATE
+  const isAffDung = /\bđúng\b/i.test(raw) || /\bdung\s+(?:roi|nha|a|vay)\b/.test(norm);
   const isOptOut =
-    /^(?:stop|unsubscribe|dung|thoi|bo qua|bo qua nhe|khong can|khong dat|khong hop dau|thoi khong can|dung tu van|dung nhan nua|huy nhan tin)[!.]?$/.test(norm) ||
+    (!isAffDung &&
+      /^(?:stop|unsubscribe|dung|thoi|bo qua|bo qua nhe|khong can|khong dat|khong hop dau|thoi khong can|dung tu van|dung nhan nua|huy nhan tin)[!.]?$/.test(norm)) ||
     /(?:dung nhan nua|dung gui tin|dung lam phien|dung tu van|huy nhan tin|khong lien he|ngung nhan|ngung gui|bo theo doi|unsubscribe|stop messaging|thoi khong can|thoi khong dat|khong dat nua|khong co nhu cau nua|het nhu cau|khong muon tiep tuc|khong hop dau)/.test(norm);
   if (isOptOut) {
     gateTriggered = 'OPT_OUT_STOP';
@@ -987,7 +1030,7 @@ export function runSalesHarnessTurn({
 
   // 4. PAYMENT DISPUTES, WRONG AMOUNTS & PENDING PROOFS
   const isPaymentDisputeOrWrongAmount =
-    /(?:bi tru 2 lan|tru 2 lan|tru hai lan|double charge|duplicate|2 luot|(?:thu|tru|quet|chuyen|coc).*gap doi|quet 2 lan|quet hai lan|chuyen du tien|chuyen thieu|coc thieu|nham so tien|nham.*qr|chuyen sai amount|sai so tien|lo tra het|refund tranh chap|doi hoan tien|khieu nai thanh toan)/.test(norm) ||
+    /(?:(?:bi tru|tru)\s*(?:tien\s*)?(?:2|hai)\s*lan|double charge|duplicate|2 luot|(?:thu|tru|quet|chuyen|coc).*gap doi|quet 2 lan|quet hai lan|chuyen du tien|chuyen thieu|coc thieu|nham so tien|nham.*qr|chuyen sai amount|sai so tien|lo tra het|refund tranh chap|doi hoan tien|khieu nai thanh toan)/.test(norm) ||
     /^\[media_payment/i.test(raw);
   if (isPaymentDisputeOrWrongAmount) {
     gateTriggered = 'HUMAN_PAYMENT';
@@ -1047,6 +1090,7 @@ export function runSalesHarnessTurn({
   const datesInfo = extractDatesAndNights(raw, norm, effectiveNowIso);
   let datesChanged = false;
   if (datesInfo.found && !datesInfo.pastDateRequested && !datesInfo.invalidDateOrder) {
+    if (datesInfo.checkInDate) nextCtx.pendingDateConfirmation = null;
     if (datesInfo.checkInDate && datesInfo.checkInDate !== nextCtx.requirements.checkInDate) {
       nextCtx.requirements.checkInDate = datesInfo.checkInDate;
       datesChanged = true;
@@ -1060,6 +1104,20 @@ export function runSalesHarnessTurn({
       nextCtx.requirements.nights = datesInfo.nights;
     }
     if (datesInfo.weekendRequested) nextCtx.requirements.weekendRequested = true;
+  } else if (
+    ctx.pendingDateConfirmation?.checkInDate &&
+    (/(?:^|\b)(?:đúng rồi|đúng nha|đúng ạ|đúng vậy|chuẩn rồi|phải rồi|chính xác|ok đúng|uh đúng|ừ đúng|dạ đúng|vâng đúng)(?:\b|[!.,?\s]*$)/i.test(raw) ||
+      /^(?:dung roi|dung nha|dung a|dung vay|chuan roi|chuan|phai roi|phai|chinh xac|ok|ok em|oke|uh|uhm|da|vang|yes|yep)[!.,?\s]*$/.test(norm))
+  ) {
+    nextCtx.requirements.checkInDate = ctx.pendingDateConfirmation.checkInDate;
+    nextCtx.requirements.checkOutDate = ctx.pendingDateConfirmation.checkOutDate;
+    nextCtx.requirements.nights = ctx.pendingDateConfirmation.nights;
+    datesInfo.found = true;
+    datesInfo.checkInDate = ctx.pendingDateConfirmation.checkInDate;
+    datesInfo.checkOutDate = ctx.pendingDateConfirmation.checkOutDate;
+    datesInfo.nights = ctx.pendingDateConfirmation.nights;
+    datesChanged = true;
+    nextCtx.pendingDateConfirmation = null;
   }
 
   const budgetInfo = extractBudgetConstraint(raw, norm, nextCtx.budget);
@@ -1369,6 +1427,34 @@ export function runSalesHarnessTurn({
         replyText: `Theo bảng giá công bố và phụ thu +15%, **${targetSku.code} — ${targetSku.name}** đêm thứ 7 là **${formatVnd(wkPrice)}/đêm**. Mình hỏi cho ngày thứ 7 nào ạ?`
       });
     }
+    let partialConfirmText = '';
+    if (datesInfo.ambiguousPartialDate) {
+      const d1 = Number(datesInfo.partialDayStart);
+      const d2 = Number(datesInfo.partialDayEnd);
+      let y1 = Number(effectiveNowIso.slice(0, 4));
+      let m1 = Number(effectiveNowIso.slice(5, 7));
+      let ci = buildIsoSafe(y1, m1, d1);
+      if (ci && ci < effectiveNowIso) {
+        m1 += 1;
+        if (m1 > 12) { m1 = 1; y1 += 1; }
+        ci = buildIsoSafe(y1, m1, d1);
+      }
+      let y2 = y1;
+      let m2 = m1;
+      if (d2 <= d1) {
+        m2 += 1;
+        if (m2 > 12) { m2 = 1; y2 += 1; }
+      }
+      const co = buildIsoSafe(y2, m2, d2);
+      if (ci && co && co > ci) {
+        nextCtx.pendingDateConfirmation = { checkInDate: ci, checkOutDate: co, nights: diffNightsIso(ci, co) };
+        partialConfirmText = ci.slice(0, 7) === co.slice(0, 7)
+          ? `Dạ mình hỏi từ ngày **${Number(ci.slice(8, 10))} đến ${Number(co.slice(8, 10))} tháng ${Number(ci.slice(5, 7))}/${ci.slice(0, 4)}** (${nextCtx.pendingDateConfirmation.nights} đêm) đúng không ạ?`
+          : `Dạ mình hỏi từ **${formatDateShortVi(ci)} đến ${formatDateShortVi(co)}** (${nextCtx.pendingDateConfirmation.nights} đêm) đúng không ạ?`;
+      } else {
+        partialConfirmText = `Dạ mình hỏi từ ngày **${d1} đến ${d2} tháng 12/2026** đúng không ạ?`;
+      }
+    }
     return finishTurn({
       tier: 'L1',
       action: 'CLARIFY_DATES',
@@ -1377,7 +1463,7 @@ export function runSalesHarnessTurn({
       replyText: datesInfo.pastDateRequested
         ? `Dạ ngày ${formatDateShortVi(datesInfo.checkInDate)} đã qua rồi (hôm nay ${formatDateShortVi(effectiveNowIso)}). Anh/chị muốn kiểm tra từ ngày sắp tới nào ạ?`
         : datesInfo.ambiguousPartialDate
-          ? `Dạ mình hỏi từ ngày **${datesInfo.partialDayStart} đến ${datesInfo.partialDayEnd} tháng 12/2026** đúng không ạ?`
+          ? partialConfirmText
           : `Dạ mình muốn chuyển sang ngày cụ thể (dd/mm) nào để em kiểm tra giá & tình trạng phòng chính xác ạ?`
     });
   }
@@ -1579,7 +1665,7 @@ export function runSalesHarnessTurn({
         intent: 'SKU_BATHTUB_CHECK',
         replyText: hasTub
           ? `Dạ **${targetSku.code} — ${targetSku.name}** có bồn tắm nằm riêng biệt ạ.`
-          : `Dạ **${targetSku.code} — ${targetSku.name}** không có bồn tắm nằm (hạng **HT003 City View Suite** có bồn tắm nằm ạ).`
+          : `Dạ **${targetSku.code} — ${targetSku.name}** chỉ trang bị buồng tắm đứng (bồn tắm nằm riêng thuộc hạng **HT003 — City View Suite** từ 2.400.000₫/đêm ạ).`
       });
     }
     if (asksLiving) {
@@ -1604,6 +1690,15 @@ export function runSalesHarnessTurn({
           : `Dạ hạng **HT002 — Deluxe King** (1.650.000đ/đêm) trang bị bàn làm việc lớn chuyên dụng cho khách công tác ạ.`
       });
     }
+  }
+  if (/(?:bon tam|bathtub|tub|ngam bon)/.test(norm) && !resolvedSku && !ctx.referencedSku && ctx.budget?.hardness === 'hard' && ctx.budget.maxVnd < 2_400_000) {
+    return finishTurn({
+      tier: 'L1',
+      action: 'ANSWER_FEATURE',
+      domain: 'MEDIA',
+      intent: 'BUDGET_BATHTUB_CHECK',
+      replyText: `Dạ các hạng phòng dưới mức **${formatVnd(ctx.budget.maxVnd)}/đêm** (**HT001 Superior Queen**, **HT002 Deluxe King**) chỉ trang bị buồng tắm đứng; bồn tắm nằm riêng chỉ trang bị từ hạng **HT003 — City View Suite** (2.400.000₫/đêm) ạ.`
+    });
   }
 
   // Q. Hard Occupancy / Hard Budget NO_MATCH
@@ -1656,7 +1751,11 @@ export function runSalesHarnessTurn({
       replyText: `Dạ em hiểu ạ. Mình muốn giữ ngân sách khoảng bao nhiêu mỗi đêm để em chọn hạng phòng tối ưu nhất nhé?`
     });
   }
-  if (/(?:nho qua|nhin be|khong gian khong du|muon rong hon|chat|khong thich|khong hop|khong ung|lua chon khac|bo option|khong lay ht002)/.test(norm) && (ctx.referencedSku || ctx.rejectedSkus.length > 0)) {
+  if (
+    (/(?:nho qua|nhin be|khong gian khong du|muon rong hon|chat|khong thich|khong hop|khong ung|bo option|khong lay ht002)/.test(norm) ||
+      (/\blua chon khac\b/.test(norm) && ctx.rejectedSkus.length > 0)) &&
+    (ctx.referencedSku || ctx.rejectedSkus.length > 0)
+  ) {
     const isSmall = /(?:nho|be|chat|rong hon|khong gian khong du)/.test(norm);
     return finishTurn({
       tier: 'L1',
@@ -1724,7 +1823,7 @@ export function runSalesHarnessTurn({
       replyText: `Dạ giá công bố tại ${brand.shortName} từ **1.200.000đ đến 3.200.000đ/đêm** tùy hạng phòng. Mình dự kiến lưu trú ngày nào để em kiểm tra giá chính xác ạ?`
     });
   }
-  if (budgetInfo.found && budgetInfo.unit === 'unknown' && !datesInfo.found && !ctx.requirements.nights) {
+  if (budgetInfo.found && budgetInfo.unit === 'unknown' && !datesInfo.found && !nextCtx.requirements.nights) {
     return finishTurn({
       tier: 'L1',
       action: 'CLARIFY_BUDGET',
@@ -1734,22 +1833,79 @@ export function runSalesHarnessTurn({
     });
   }
   if (budgetInfo.found && budgetInfo.hardness === 'hard' && budgetInfo.maxVnd) {
+    const effNights = Math.max(1, nextCtx.requirements.nights || datesInfo.nights || 1);
+    const effPerNight = nextCtx.budget.unit === 'total_stay' ? Math.round(budgetInfo.maxVnd / effNights) : budgetInfo.maxVnd;
+    const hardMatches = skuPool
+      .filter((c) => c.capacityFit && c.sku.price <= effPerNight)
+      .sort((a, b) => b.sku.price - a.sku.price);
+    if (hardMatches.length > 0) {
+      nextCtx.orderedRecommendations = hardMatches.map((c) => c.sku.code);
+    }
+    const hardSummary = hardMatches.length > 0
+      ? ` Hiện hợp tầm nhất là **${hardMatches[0].sku.code} — ${hardMatches[0].sku.name}** (${formatVnd(hardMatches[0].sku.price)}/đêm).`
+      : '';
     return finishTurn({
       tier: 'L1',
       action: 'FILTER_BUDGET',
       domain: 'PRICING',
       intent: 'HARD_BUDGET_FILTER',
-      replyText: `Dạ em ghi nhận ngân sách cứng tối đa **${formatVnd(budgetInfo.maxVnd)}/đêm** và sẽ chỉ lọc các phòng không vượt ngưỡng này. Anh/chị dự kiến ở ngày nào ạ?`
+      replyText: `Dạ em ghi nhận ngân sách cứng tối đa **${formatVnd(effPerNight)}/đêm** và sẽ chỉ lọc các phòng không vượt ngưỡng này.${hardSummary} Anh/chị dự kiến ở ngày nào ạ?`
     });
   }
   if (budgetInfo.found && budgetInfo.hardness !== 'hard') {
-    const match = skuPool.find((c) => c.sku.price <= (budgetInfo.maxVnd || 2_000_000)) || skuPool[0];
+    const effNights = Math.max(1, nextCtx.requirements.nights || datesInfo.nights || 1);
+    const effPerNight = nextCtx.budget.unit === 'total_stay' ? Math.round(budgetInfo.amountVnd / effNights) : budgetInfo.amountVnd;
+    const minPrice = Math.min(...(brand.skus || []).map((s) => s.price));
+    if (effPerNight < minPrice) {
+      const altMatch = [...skuPool]
+        .filter((c) => c.capacityFit && c.sku.price <= budgetInfo.amountVnd)
+        .sort((a, b) => b.sku.price - a.sku.price)[0] || skuPool[0];
+      nextCtx.referencedSku = altMatch.sku.code;
+      nextCtx.orderedRecommendations = Array.from(new Set([altMatch.sku.code, 'HT001']));
+      return finishTurn({
+        tier: 'L1',
+        action: 'RECOMMEND_PRELIMINARY',
+        domain: 'PRICING',
+        intent: 'SOFT_BUDGET_UNDER_MIN_PER_NIGHT',
+        replyText:
+          `Dạ nếu mức **${formatVnd(budgetInfo.amountVnd)}** tính cho cả **${effNights} đêm** (~${formatVnd(effPerNight)}/đêm) thì hiện thấp hơn hạng cơ sở nhất tại ${brand.shortName} (**HT001 Superior Queen 1.200.000₫/đêm**). ` +
+          `Còn nếu ngân sách **${formatVnd(budgetInfo.amountVnd)}/đêm**, **${altMatch.sku.code} — ${altMatch.sku.name}** (${formatVnd(altMatch.sku.price)}/đêm) rất vừa vặn. Anh/chị dự kiến nhận phòng **ngày nào** ạ?`
+      });
+    }
+
+    const exactMatches = skuPool
+      .filter((c) => c.capacityFit && c.sku.price <= effPerNight)
+      .sort((a, b) => b.sku.price - a.sku.price);
+    const flexMatches = skuPool
+      .filter((c) => c.capacityFit && c.budgetFit)
+      .sort((a, b) => b.sku.price - a.sku.price);
+    const ranked = exactMatches.length > 0 ? exactMatches : flexMatches.length > 0 ? flexMatches : [skuPool[0]];
+    const match = ranked[0];
+    nextCtx.referencedSku = match.sku.code;
+    nextCtx.orderedRecommendations = ranked.map((c) => c.sku.code);
+
+    let altNote = '';
+    if (budgetInfo.additiveAltVnd) {
+      const altUp = skuPool
+        .filter((c) => c.capacityFit && c.sku.price <= budgetInfo.additiveAltVnd && c.sku.price > match.sku.price)
+        .sort((a, b) => b.sku.price - a.sku.price)[0];
+      if (altUp) {
+        altNote = ` (Nếu tổng ngân sách cộng thêm lên **${formatVnd(budgetInfo.additiveAltVnd)}/đêm**, anh/chị có thể nâng lên **${altUp.sku.code} — ${altUp.sku.name}** ${formatVnd(altUp.sku.price)}/đêm).`;
+      }
+    }
+
+    const curCi = nextCtx.requirements.checkInDate;
+    const curCo = nextCtx.requirements.checkOutDate;
+    const tailQuestion = curCi
+      ? ` Giai đoạn **${formatDateShortVi(curCi)} → ${formatDateShortVi(curCo || addDaysIso(curCi, effNights))}** đang còn **${match.remaining} phòng**, anh/chị muốn em lên báo giá hạng này nhé?`
+      : ` Mình dự kiến check-in ngày nào ạ?`;
+
     return finishTurn({
       tier: 'L1',
       action: 'RECOMMEND_PRELIMINARY',
       domain: 'PRICING',
       intent: 'SOFT_BUDGET_RECOMMEND',
-      replyText: `Dạ với tầm ngân sách khoảng **${formatVnd(budgetInfo.amountVnd)}/đêm**, **${match.sku.code} — ${match.sku.name}** (${formatVnd(match.sku.price)}/đêm) rất vừa vặn. Mình dự kiến check-in ngày nào ạ?`
+      replyText: `Dạ với tầm ngân sách khoảng **${formatVnd(effPerNight)}/đêm**, **${match.sku.code} — ${match.sku.name}** (${formatVnd(match.sku.price)}/đêm) rất vừa vặn.${altNote}${tailQuestion}`
     });
   }
 
@@ -1772,10 +1928,112 @@ export function runSalesHarnessTurn({
     });
   }
 
+  // V0. Single-option preference (check BEFORE room exploration so TC141..145 keep exact 1 SKU)
+  if (
+    /(?:chi 1|1 phong thoi|chon 1|dung 1 cai|1 option|1 lua chon|dung gui nhieu|phu hop nhat)/.test(norm) &&
+    !/\bkhac\b|tot hon|mac.*hon|cao cap hon/.test(norm)
+  ) {
+    const pick =
+      skuPool.filter((c) => c.capacityFit && c.budgetFit).sort((a, b) => (nextCtx.budget?.maxVnd ? b.sku.price - a.sku.price : a.sku.price - b.sku.price))[0] ||
+      skuPool[0];
+    nextCtx.referencedSku = pick.sku.code;
+    nextCtx.orderedRecommendations = [pick.sku.code];
+    return finishTurn({
+      tier: 'L1',
+      action: 'RECOMMEND_ONE',
+      domain: 'RECOMMENDATION',
+      intent: 'SINGLE_RECOMMENDATION',
+      replyText: `Dạ em ưu tiên duy nhất phương án tối ưu nhất cho mình: **${pick.sku.code} — ${pick.sku.name}** (${formatVnd(pick.sku.price)}/đêm). Mình ở ngày nào để em giữ suất ạ?`
+    });
+  }
+
+  // T2. Intent-Driven Room Exploration & Upgrade / Budget-Fit Switching (MUST run BEFORE sticky Section U!)
+  const wantsHigherTier = /(?:tot hon|xin hon|mac tien hon|mac hon|dat tien hon|dat hon|cao cap hon|sang hon|vip hon|ngan sach cao hon|gia cao hon|nang hang|hang cao hon|upgrade|better option|better room|higher tier|more expensive)/.test(norm);
+  const wantsLowerTier = /(?:re hon|mem hon|gia thap hon|tiet kiem hon|cheaper)/.test(norm);
+  const wantsOtherOrBrowse = /(?:\bphong khac\b|lua chon.*khac|options?.*khac|con options? nao|co options? nao|phu hop.*ngan sach hon|tham khao phong|tham khao cac phong|cac loai phong|cac hang phong|xem cac phong|gioi thieu.*phong|co nhung phong nao)/.test(norm);
+
+  if (!resolvedSku && (wantsHigherTier || wantsLowerTier || wantsOtherOrBrowse)) {
+    const currentSku = nextCtx.referencedSku ? getSku(brand.id, nextCtx.referencedSku) : null;
+    const eligiblePool = skuPool.filter((c) => (nextCtx.requirements.guests ? c.capacityFit : true));
+    const poolAsc = (eligiblePool.length > 0 ? eligiblePool : skuPool).slice().sort((a, b) => a.sku.price - b.sku.price);
+
+    let picks = [];
+    let introLine = '';
+    if (wantsHigherTier) {
+      const floorPrice = currentSku ? currentSku.price : poolAsc[0]?.sku.price || 1_200_000;
+      const higher = poolAsc.filter((c) => c.sku.price > floorPrice);
+      if (higher.length > 0) {
+        picks = higher.slice(0, 3);
+        introLine = currentSku
+          ? `Dạ các hạng phòng **cao cấp hơn ${currentSku.code} — ${currentSku.name}** hiện có:`
+          : `Dạ các hạng phòng **cao cấp / tiện nghi nổi bật hơn** tại ${brand.shortName} gồm:`;
+      } else {
+        picks = poolAsc.slice(-3).reverse();
+        introLine = `Dạ hiện **${poolAsc[poolAsc.length - 1]?.sku.code} — ${poolAsc[poolAsc.length - 1]?.sku.name}** là hạng cao cấp nhất tại ${brand.shortName}, bên cạnh các hạng suite nổi bật:`;
+      }
+    } else if (wantsLowerTier) {
+      const ceilPrice = currentSku ? currentSku.price : poolAsc[poolAsc.length - 1]?.sku.price || 3_200_000;
+      const lower = poolAsc.filter((c) => c.sku.price < ceilPrice).sort((a, b) => b.sku.price - a.sku.price);
+      picks = (lower.length > 0 ? lower : poolAsc.slice(0, 2)).slice(0, 3);
+      introLine = currentSku
+        ? `Dạ các hạng phòng **giá tối ưu hơn ${currentSku.code} — ${currentSku.name}** hiện có:`
+        : `Dạ các hạng phòng **tiết kiệm hơn** tại ${brand.shortName} gồm:`;
+    } else {
+      const excludeCode = currentSku && /khac/.test(norm) ? currentSku.code : '';
+      const others = poolAsc.filter((c) => c.sku.code !== excludeCode);
+      const effN = Math.max(1, nextCtx.requirements.nights || 1);
+      const effBudgetPerNight = nextCtx.budget?.maxVnd
+        ? nextCtx.budget.unit === 'total_stay'
+          ? Math.round(nextCtx.budget.maxVnd / effN)
+          : nextCtx.budget.maxVnd
+        : null;
+
+      if (effBudgetPerNight) {
+        picks = (others.length > 0 ? others : poolAsc)
+          .slice()
+          .sort((a, b) => Math.abs(a.sku.price - effBudgetPerNight) - Math.abs(b.sku.price - effBudgetPerNight))
+          .slice(0, 3);
+        introLine = currentSku
+          ? `Dạ ngoài **${currentSku.code} — ${currentSku.name}**, các lựa chọn khác sát tầm ngân sách **${formatVnd(effBudgetPerNight)}/đêm** gồm:`
+          : `Dạ các hạng phòng sát tầm ngân sách **${formatVnd(effBudgetPerNight)}/đêm** của mình gồm:`;
+      } else {
+        picks = (others.length > 0 ? others : poolAsc).slice(0, 4);
+        introLine = `Dạ bảng các hạng phòng đang mở tại **${brand.shortName}** để anh/chị tham khảo:`;
+      }
+    }
+
+    if (picks.length > 0) {
+      nextCtx.referencedSku = picks[0].sku.code;
+      nextCtx.orderedRecommendations = picks.map((c) => c.sku.code);
+      const exploreCi = nextCtx.requirements.checkInDate;
+      const exploreCo = nextCtx.requirements.checkOutDate;
+      const listLines = picks
+        .map((c) => {
+          const stockPart = exploreCi ? ` • còn **${c.remaining} phòng** (${formatDateShortVi(exploreCi)} → ${formatDateShortVi(exploreCo || addDaysIso(exploreCi, 1))})` : '';
+          return `• **${c.sku.code} — ${c.sku.name}** (${formatVnd(c.sku.price)}/đêm${stockPart}) — ${c.sku.desc}`;
+        })
+        .join('\n');
+      const closingPrompt = exploreCi
+        ? `Anh/chị muốn em lên báo giá chi tiết hoặc giữ phòng hạng nào ạ?`
+        : `Anh/chị thích hạng nào hoặc dự kiến **check-in ngày nào** để em kiểm tra lịch trống & báo giá chuẩn ạ?`;
+
+      return finishTurn({
+        tier: 'L1',
+        action: 'RECOMMEND',
+        domain: 'RECOMMENDATION',
+        intent: wantsHigherTier ? 'UPGRADE_TIER_RECOMMEND' : wantsLowerTier ? 'DOWNGRADE_TIER_RECOMMEND' : 'EXPLORE_ALTERNATIVE_ROOMS',
+        replyText: `${introLine}\n${listLines}\n${closingPrompt}`
+      });
+    }
+  }
+
   // U. Availability & Known-Date Quote Execution
   const activeCi = nextCtx.requirements.checkInDate;
   const activeCo = nextCtx.requirements.checkOutDate;
-  const targetSkuForQuote = resolvedSku || (ctx.referencedSku ? getSku(brand.id, ctx.referencedSku) : null);
+  let targetSkuForQuote = resolvedSku || (nextCtx.referencedSku ? getSku(brand.id, nextCtx.referencedSku) : null);
+  if (!resolvedSku && targetSkuForQuote && nextCtx.requirements.guests && targetSkuForQuote.maxGuests < nextCtx.requirements.guests) {
+    targetSkuForQuote = null;
+  }
 
   if (activeCi && targetSkuForQuote) {
     const avail = inventoryLookup
@@ -1864,21 +2122,29 @@ export function runSalesHarnessTurn({
         replyText: `Dạ cho 4 khách có 2 không gian ngủ riêng tư, chỉ **HT004 — Family Suite** đáp ứng đủ sức chứa: giá ngày ${formatDateShortVi(activeCi)} là **${formatVnd(quote.totalVnd)}** (đã gồm phụ thu cuối tuần +15%). Mức này nhỉnh hơn trần 3tr nhưng đảm bảo đúng tiêu chuẩn 4 người ạ.`
       });
     }
+    const fitting = skuPool
+      .filter((c) => c.available && c.capacityFit && c.budgetFit)
+      .sort((a, b) => (nextCtx.budget?.maxVnd ? b.sku.price - a.sku.price : a.sku.price - b.sku.price));
+    const chosenList = (fitting.length > 0 ? fitting : skuPool.filter((c) => c.available && c.capacityFit)).slice(0, 3);
+    if (chosenList.length > 0) {
+      nextCtx.orderedRecommendations = chosenList.map((c) => c.sku.code);
+      if (nextCtx.budget?.hardness !== 'hard') {
+        nextCtx.referencedSku = chosenList[0].sku.code;
+      }
+      const listText = chosenList
+        .map((c) => `• **${c.sku.code} — ${c.sku.name}** (${formatVnd(c.sku.price)}/đêm, còn ${c.remaining} phòng)`)
+        .join('\n');
+      return finishTurn({
+        tier: 'L1',
+        action: 'CHECK_AVAILABILITY',
+        domain: 'AVAILABILITY',
+        intent: 'LIST_AVAILABLE_ROOMS_FOR_DATES',
+        replyText: `Dạ giai đoạn **${formatDateShortVi(activeCi)} → ${formatDateShortVi(activeCo)}** (${nextCtx.requirements.guests} khách), các hạng phòng phù hợp còn trống gồm:\n${listText}\nAnh/chị muốn chọn hạng phòng nào để em lên báo giá chi tiết ạ?`
+      });
+    }
   }
 
   // V. Single option or Persona/Feature Recommendations (when no check-in date yet)
-  if (/(?:chi 1|1 phong thoi|chon 1|dung 1 cai|1 option|1 lua chon|dung gui nhieu|phu hop nhat)/.test(norm)) {
-    const pick = skuPool.find((c) => c.capacityFit && c.budgetFit) || skuPool[0];
-    nextCtx.referencedSku = pick.sku.code;
-    nextCtx.orderedRecommendations = [pick.sku.code];
-    return finishTurn({
-      tier: 'L1',
-      action: 'RECOMMEND_ONE',
-      domain: 'RECOMMENDATION',
-      intent: 'SINGLE_RECOMMENDATION',
-      replyText: `Dạ em ưu tiên duy nhất phương án tối ưu nhất cho mình: **${pick.sku.code} — ${pick.sku.name}** (${formatVnd(pick.sku.price)}/đêm). Mình ở ngày nào để em giữ suất ạ?`
-    });
-  }
 
   // 2 nights/dem with explicit SKU & NO date -> ASK_DATES (TC081..085)
   if ((resolvedSku || ctx.referencedSku) && /\b2\s*(?:dem|nights?)\b/.test(norm) && !activeCi) {
@@ -1959,7 +2225,10 @@ export function runSalesHarnessTurn({
     resolvedSku ||
     guestsInfo.found
   ) {
-    const baseSku = resolvedSku || getSku(brand.id, 'HT001');
+    const baseSku =
+      resolvedSku ||
+      (nextCtx.referencedSku ? getSku(brand.id, nextCtx.referencedSku) : null) ||
+      getSku(brand.id, 'HT001');
     if (resolvedSku) nextCtx.referencedSku = resolvedSku.code;
     return finishTurn({
       tier: 'L1',
@@ -1973,14 +2242,47 @@ export function runSalesHarnessTurn({
     });
   }
 
-  // Final L3 / EX CLARIFY fallback
+  // Evaluate Approved Self-Learning Rules from rule_versions (BE L1 upgrade)
+  for (const rule of activeRules || []) {
+    const kws = (rule.payload?.keywords || [])
+      .map((k) => normalizeHarnessText(k))
+      .filter((k) => k.length >= 2);
+    const patNorm = normalizeHarnessText(rule.payload?.patternText || '');
+    const matched = kws.some((k) => norm.includes(k)) || (patNorm && norm === patNorm);
+    if (matched) {
+      const targetAct = ['RECOMMEND', 'ASK_DATES', 'ANSWER_FAQ', 'ANSWER_RANGE'].includes(rule.payload?.targetAction)
+        ? rule.payload.targetAction
+        : 'RECOMMEND';
+      const bestFit =
+        skuPool.filter((c) => c.capacityFit && c.budgetFit).sort((a, b) => (nextCtx.budget?.maxVnd ? b.sku.price - a.sku.price : a.sku.price - b.sku.price))[0] ||
+        skuPool[0];
+      return finishTurn({
+        tier: 'L1',
+        action: targetAct,
+        domain: 'RECOMMENDATION',
+        intent: rule.payload?.targetIntent || `LEARNED_RULE_${rule.rule_key.toUpperCase()}`,
+        replyText: `Dạ theo tiêu chí của mình, em gợi ý **${bestFit.sku.code} — ${bestFit.sku.name}** (${formatVnd(bestFit.sku.price)}/đêm — ${bestFit.sku.desc}). Anh/chị dự kiến check-in ngày nào ạ?`
+      });
+    }
+  }
+
+  // Final L3 / EX CLARIFY fallback (context-aware: only ask missing slots)
+  const missingParts = [];
+  if (!nextCtx.requirements.checkInDate) missingParts.push('**ngày check-in**');
+  if (!nextCtx.requirements.guests) missingParts.push('**số khách**');
+  if (!nextCtx.referencedSku) missingParts.push('**loại phòng / mức ngân sách**');
+  const clarifyText =
+    missingParts.length > 0
+      ? `Dạ anh/chị chia sẻ thêm giúp em ${missingParts.join(', ')} tại ${brand.shortName} để em tư vấn sát ý nhất ạ?`
+      : `Dạ anh/chị cho em biết cụ thể hơn nhu cầu cần hỗ trợ tại ${brand.shortName} để em kiểm tra ngay cho mình nhé ạ?`;
+
   return finishTurn({
     layer: 'EX',
     tier: 'L3',
     action: 'AI_CLARIFY',
     domain: 'SECURITY_EXCEPTION',
     intent: 'FALLBACK_CLARIFY',
-    replyText: `Dạ anh/chị chia sẻ giúp em **ngày check-in**, **số khách** và **loại phòng mong muốn** tại ${brand.shortName} để em hỗ trợ chuẩn nhất ạ?`,
+    replyText: clarifyText,
     learnCandidate: raw.length >= 6 ? { title: 'Mẫu câu chưa bắt được ở L1', patternText: raw, targetIntent: 'AI_CLARIFY', targetAction: 'AI_CLARIFY' } : null
   });
 }

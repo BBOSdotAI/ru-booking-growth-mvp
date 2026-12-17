@@ -542,3 +542,96 @@ export async function extractCustomBrandFromInput({
     usedLlm: Boolean(extracted)
   };
 }
+
+/**
+ * Grounded L3 AI backup for open-ended/complex customer questions that L1 deterministic rules did not catch.
+ * Returns null if no LLM key is configured or if request fails.
+ */
+export async function runGroundedHarnessLlmFallback({
+  brand,
+  userText,
+  context = {},
+  knowledgePolicies = [],
+  recentHistory = []
+}) {
+  if (!brand || !String(userText || '').trim()) return null;
+
+  const catalogLines = (brand.skus || [])
+    .map(
+      (s) =>
+        `- ${s.code} | ${s.name} | Giá: ${formatVnd(s.price)} / ${s.unit} | Tồn mẫu: ${s.stock} | Max khách: ${s.maxGuests || '-'} | Mô tả: ${s.desc || ''}`
+    )
+    .join('\n');
+
+  const verifiedPolicies = (knowledgePolicies || [])
+    .filter((p) => p.status === 'VERIFIED')
+    .map((p) => `- [ĐÃ XÁC MINH] ${p.policy_label || p.policy_key}: ${p.answer_text}`)
+    .join('\n');
+
+  const unverifiedPolicies = (knowledgePolicies || [])
+    .filter((p) => p.status !== 'VERIFIED')
+    .map((p) => `- [CHƯA XÁC MINH] ${p.policy_label || p.policy_key}: KHÔNG được tự khẳng định hoặc hứa miễn phí (ví dụ: không nói gửi xe miễn phí / nhận phòng sớm miễn phí / miễn phí trẻ em dưới 6 tuổi). Phải nói rõ cần kiểm tra xác minh với lễ tân trước khi cam kết.`)
+    .join('\n');
+
+  const historyLines = (recentHistory || [])
+    .slice(-6)
+    .map((m) => `${m.sender_role === 'customer' ? 'Khách' : 'Bot'}: ${String(m.text || '').slice(0, 260)}`)
+    .join('\n');
+
+  const ctxSummary = JSON.stringify({
+    referencedSku: context.referencedSku || null,
+    orderedRecommendations: context.orderedRecommendations || [],
+    requirements: context.requirements || {},
+    budget: context.budget || {},
+    quote: context.quote?.status && context.quote.status !== 'NONE' ? context.quote : null,
+    booking: context.booking?.refCode ? context.booking : null
+  });
+
+  const systemPrompt =
+    `Bạn là Trợ lý AI L3 (Grounded Reasoning Backup) của **${brand.name}** (${brand.industryLabel || brand.industry}).\n` +
+    `Địa chỉ: ${brand.address || brand.location || 'TP.HCM'} • Hotline: ${brand.hotline || '028 3822 8899'}.\n` +
+    `DANH MỤC DỊCH VỤ CHÍNH THỨC (chỉ sử dụng đúng mã SKU, tên, giá và sức chứa dưới đây — TUYỆT ĐỐI không tự bịa phòng/giá/ưu đãi):\n${catalogLines}\n\n` +
+    `CHÍNH SÁCH & TRI THỨC:\n${verifiedPolicies || `- ${brand.policies}`}\n${unverifiedPolicies}\n\n` +
+    `QUY TẮC AN TOÀN BẮT BUỘC:\n` +
+    `1. Trả lời thẳng, tự nhiên, hữu ích bằng đúng ngôn ngữ khách dùng (Tiếng Việt hoặc Tiếng Anh), tối đa 2-4 câu ngắn gọn.\n` +
+    `2. Dựa trên CustomerContext bên dưới, KHÔNG hỏi lại thông tin khách đã cung cấp (ví dụ đã có ngày hoặc số khách hoặc SKU thì giữ nguyên context đó).\n` +
+    `3. Không tự ý xác nhận đã giữ phòng / đã nhận cọc / giảm giá ngoài bảng giá.\n` +
+    `4. Nếu chính sách chưa xác minh, nói rõ "em cần kiểm tra xác minh lại với lễ tân" rồi gợi ý bước tiếp theo.\n` +
+    `5. Trả về JSON hợp lệ theo mẫu (không bọc markdown nếu không cần):\n` +
+    `{"reply":"câu trả lời cho khách","suggestedAction":"RECOMMEND|ANSWER_FAQ|VERIFY_POLICY|ASK_DATES|CLARIFY","suggestedKeywords":"cụm từ khóa gợi ý học lên BE"}`;
+
+  const userPrompt =
+    `CustomerContext hiện tại:\n${ctxSummary}\n\n` +
+    (historyLines ? `Lịch sử gần nhất:\n${historyLines}\n\n` : '') +
+    `Tin nhắn khách vừa gửi:\n"${String(userText).trim()}"`;
+
+  const rawOut = await callOptionalLlm(systemPrompt, userPrompt);
+  if (!rawOut) return null;
+
+  let reply = '';
+  let suggestedAction = 'AI_REASONING';
+  let suggestedKeywords = '';
+
+  const jsonMatch = rawOut.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      if (parsed.reply) reply = String(parsed.reply).trim();
+      if (parsed.suggestedAction) suggestedAction = String(parsed.suggestedAction).trim();
+      if (parsed.suggestedKeywords) suggestedKeywords = String(parsed.suggestedKeywords).trim();
+    } catch {
+      // fall through to plain text
+    }
+  }
+
+  if (!reply) {
+    reply = rawOut.replace(/^```(?:json)?|```$/gi, '').trim();
+  }
+  if (!reply) return null;
+
+  return {
+    reply: reply.slice(0, 1200),
+    suggestedAction,
+    suggestedKeywords: suggestedKeywords.slice(0, 160)
+  };
+}

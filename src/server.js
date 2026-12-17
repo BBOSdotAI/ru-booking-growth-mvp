@@ -53,7 +53,7 @@ import {
   recordBookingDeposit,
   rescheduleBooking
 } from './bookingEngine.js';
-import { analyzeRadarPost, extractCustomBrandFromInput, generatePromoPost, runOptionalLlmWithBrand } from './aiService.js';
+import { analyzeRadarPost, extractCustomBrandFromInput, generatePromoPost, runGroundedHarnessLlmFallback, runOptionalLlmWithBrand } from './aiService.js';
 import {
   ensureIntentEngineSeeded,
   evaluateRadarMessage,
@@ -72,7 +72,7 @@ import {
 } from './botEngine.js';
 import { getLiveBotInfo, startTelegramBotIfConfigured } from './telegramPoller.js';
 import { broadcastEvent, subscribeSse } from './realtimeBus.js';
-import { createInitialContext, normalizeContext, runSalesHarnessTurn } from './salesHarness.js';
+import { createInitialContext, normalizeContext, runSalesHarnessTurn, validateAndSanitizeReply } from './salesHarness.js';
 import { BENCHMARK_CLOCK_ISO, buildFixtureForCase, parseMaster500Markdown, runFull500Benchmark } from './evalSuite500.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -957,7 +957,7 @@ const server = http.createServer(async (req, res) => {
         fullName: body.fullName || `Khách test (${platform.toUpperCase()})`,
         username: body.username || `demo_${crypto.randomBytes(2).toString('hex')}`,
         phone: body.phone || '',
-        text: body.initialText || payload || `/start brand_${brand.id}__${cleanRep}`,
+        text: body.initialText ? body.initialText : body.skuCode ? '' : payload || `/start brand_${brand.id}__${cleanRep}`,
         callbackData: body.skuCode ? `cb@${brand.id}:pick_sku:${body.skuCode}` : '',
         baseUrl: originUrl
       });
@@ -1401,6 +1401,25 @@ const server = http.createServer(async (req, res) => {
         requireDeposit: settings.require_deposit,
         depositPercent: settings.deposit_percent
       });
+
+      if (v2.decision?.tier === 'L3' && v2.decision?.intent === 'FALLBACK_CLARIFY' && inputText) {
+        const llmRes = await runGroundedHarnessLlmFallback({
+          brand,
+          userText: inputText,
+          context: v2.updatedContext,
+          knowledgePolicies: fixPolicies,
+          recentHistory: []
+        });
+        if (llmRes?.reply) {
+          const knowledgeMap = {};
+          for (const p of fixPolicies || []) knowledgeMap[p.policy_key] = p;
+          const sanitized = validateAndSanitizeReply({ replyText: llmRes.reply, knowledgeMap });
+          if (sanitized.replyText && sanitized.criticalFlags.length === 0) {
+            v2.replyText = sanitized.replyText;
+            v2.decision.action = 'AI_REASONING';
+          }
+        }
+      }
 
       ensureIntentEngineSeeded();
       const v1 = resolveChatIntent({ brand, userText: inputText, guestsCount: ctx?.requirements?.guests || 0 });

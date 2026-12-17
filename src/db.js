@@ -869,7 +869,7 @@ export function listDecisionTraces({ repId = 'main', leadId = null, limit = 40 }
   if (leadId) {
     return db
       .prepare('SELECT * FROM decision_traces WHERE lead_id = ? ORDER BY id DESC LIMIT ?')
-      .all(Number(leadId), Number(limit));
+      .all(String(leadId), Number(limit));
   }
   return db
     .prepare('SELECT * FROM decision_traces WHERE rep_id = ? ORDER BY id DESC LIMIT ?')

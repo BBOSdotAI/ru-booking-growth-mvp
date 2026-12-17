@@ -31,9 +31,9 @@ import {
   formatScheduleLabel,
   rescheduleBooking
 } from './bookingEngine.js';
-import { buildNurtureCopy, consultBudgetAndIntent } from './aiService.js';
+import { buildNurtureCopy, consultBudgetAndIntent, runGroundedHarnessLlmFallback } from './aiService.js';
 import { broadcastEvent } from './realtimeBus.js';
-import { normalizeContext, runSalesHarnessTurn } from './salesHarness.js';
+import { normalizeContext, runSalesHarnessTurn, validateAndSanitizeReply } from './salesHarness.js';
 
 let telegramSender = null;
 let telegramPhotoSender = null;
@@ -393,10 +393,21 @@ async function sendDatePrompt(lead, brand, sku) {
           { label: '↩️ Đổi hạng khác', data: scopedCb(brand.id, 'list_skus') }
         ];
 
+    let ctx = {};
+    try {
+      ctx = JSON.parse(lead.context_json || '{}');
+    } catch {}
+    const nextCtx = normalizeContext(ctx, brand.id, getTodayVnIso());
+    nextCtx.referencedSku = sku.code;
+    nextCtx.orderedRecommendations = [sku.code];
+    nextCtx.version = Math.max(1, (nextCtx.version || 0) + 1);
+
     const updated = updateLead(lead.lead_id, {
       botState: 'AWAIT_DATE',
       leadScore: Math.max(lead.lead_score, 50),
-      draftPatch: { skuCode: sku.code }
+      draftPatch: { skuCode: sku.code },
+      contextObj: nextCtx,
+      triggerAction: 'PICK_SKU_PROMPT_DATE'
     });
     return deliverToCustomer(
       updated,
@@ -408,10 +419,21 @@ async function sendDatePrompt(lead, brand, sku) {
     );
   }
 
+  let ctxOther = {};
+  try {
+    ctxOther = JSON.parse(lead.context_json || '{}');
+  } catch {}
+  const nextCtxOther = normalizeContext(ctxOther, brand.id, getTodayVnIso());
+  nextCtxOther.referencedSku = sku.code;
+  nextCtxOther.orderedRecommendations = [sku.code];
+  nextCtxOther.version = Math.max(1, (nextCtxOther.version || 0) + 1);
+
   const updated = updateLead(lead.lead_id, {
     botState: 'AWAIT_DATE',
     leadScore: Math.max(lead.lead_score, 50),
-    draftPatch: { skuCode: sku.code }
+    draftPatch: { skuCode: sku.code },
+    contextObj: nextCtxOther,
+    triggerAction: 'PICK_SKU_PROMPT_DATE'
   });
   const buttons = [
     { label: `📅 Hôm nay (${formatDateShortVi(today)})`, data: scopedCb(brand.id, `date_slot:${today}`) },
@@ -1293,6 +1315,7 @@ export async function handleCustomerAction({
       };
     }
 
+    const knowledgePolicies = getKnowledgePolicies(brand.id);
     const hRes = runSalesHarnessTurn({
       context: ctx,
       inputText: text || '',
@@ -1300,7 +1323,7 @@ export async function handleCustomerAction({
       nowIso: getTodayVnIso(),
       nowHHMM: getCurrentVnTimeHHMM(),
       mediaAssets: getMediaAssets(brand.id),
-      knowledgePolicies: getKnowledgePolicies(brand.id),
+      knowledgePolicies,
       activeRules: listActiveRules(brand.id),
       ownerConfig: settings.ownerConfig,
       requireDeposit: settings.require_deposit,
@@ -1320,6 +1343,39 @@ export async function handleCustomerAction({
 
     const nextCtx = hRes.updatedContext;
     const dec = hRes.decision;
+
+    // Grounded L3 AI backup (Gemini Flash) when L1/L2 rules fell back to FALLBACK_CLARIFY
+    if (dec.tier === 'L3' && dec.intent === 'FALLBACK_CLARIFY' && (text || '').trim()) {
+      const recentHistory = db
+        .prepare('SELECT sender_role, text FROM messages WHERE lead_id = ? ORDER BY id DESC LIMIT 6')
+        .all(lead.lead_id)
+        .reverse();
+      const llmRes = await runGroundedHarnessLlmFallback({
+        brand,
+        userText: text || '',
+        context: nextCtx,
+        knowledgePolicies,
+        recentHistory
+      });
+      if (llmRes?.reply) {
+        const knowledgeMap = {};
+        for (const p of knowledgePolicies || []) knowledgeMap[p.policy_key] = p;
+        const sanitized = validateAndSanitizeReply({ replyText: llmRes.reply, knowledgeMap });
+        if (sanitized.replyText && sanitized.criticalFlags.length === 0) {
+          hRes.replyText = sanitized.replyText;
+          dec.action = 'AI_REASONING';
+          if (hRes.learnCandidate) {
+            hRes.learnCandidate.targetIntent = 'AI_REASONING';
+            hRes.learnCandidate.targetAction = ['RECOMMEND', 'ASK_DATES', 'ANSWER_FAQ', 'ANSWER_RANGE'].includes(llmRes.suggestedAction)
+              ? llmRes.suggestedAction
+              : 'RECOMMEND';
+            if (llmRes.suggestedKeywords) {
+              hRes.learnCandidate.normalizedKeywords = llmRes.suggestedKeywords;
+            }
+          }
+        }
+      }
+    }
 
     // Persist decision trace
     recordDecisionTrace({
@@ -1394,7 +1450,7 @@ export async function handleCustomerAction({
       skuCode: nextCtx.referencedSku || draft.skuCode || '',
       checkInDate: nextCtx.requirements.checkInDate || draft.checkInDate || '',
       checkOutDate: nextCtx.requirements.checkOutDate || draft.checkOutDate || '',
-      guestsCount: nextCtx.requirements.guests || draft.guestsCount || 2
+      guestsCount: nextCtx.requirements.guests || draft.guestsCount || null
     };
 
     if (dec.action === 'STOP') {
