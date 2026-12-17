@@ -731,15 +731,25 @@ const server = http.createServer(async (req, res) => {
       return sendHtml(res, 200, renderPromoLandingPage(brand, rawUrl.searchParams, originUrl, repId));
     }
 
-    // 3. Static assets
+    // 3. Static assets (preserve subdirectories e.g. /assets/rooms/*.jpg safely)
     if (req.method === 'GET' && pathname.startsWith('/assets/')) {
-      const safeName = path.basename(pathname);
-      const distAsset = path.join(distDir, 'assets', safeName);
-      const pubAsset = path.join(publicDir, 'assets', safeName);
-      const filePath = fs.existsSync(distAsset) ? distAsset : fs.existsSync(pubAsset) ? pubAsset : null;
+      const relAsset = path.posix.normalize(pathname.slice('/assets/'.length)).replace(/^\/+/, '');
+      if (!relAsset || relAsset === '.' || relAsset.startsWith('..') || relAsset.includes('/../')) {
+        return sendHtml(res, 404, 'Not found');
+      }
+      const distAsset = path.join(distDir, 'assets', relAsset);
+      const pubAsset = path.join(publicDir, 'assets', relAsset);
+      const clientPubAsset = path.join(__dirname, '..', 'client', 'public', 'assets', relAsset);
+      const filePath = fs.existsSync(distAsset)
+        ? distAsset
+        : fs.existsSync(pubAsset)
+          ? pubAsset
+          : fs.existsSync(clientPubAsset)
+            ? clientPubAsset
+            : null;
       if (!filePath) return sendHtml(res, 404, 'Not found');
 
-      const ext = path.extname(safeName).toLowerCase();
+      const ext = path.extname(relAsset).toLowerCase();
       const mimeMap = {
         '.js': 'application/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8',
