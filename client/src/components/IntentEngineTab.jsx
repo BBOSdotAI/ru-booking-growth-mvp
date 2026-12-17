@@ -30,6 +30,12 @@ import {
   TableRow
 } from './ui/shadcn.jsx';
 import { apiUrl, formatPriceSmart, renderRichText } from '../lib/format.js';
+import {
+  ConversationLabPanel,
+  EvalSuitePanel,
+  LearningQueuePanel,
+  OwnerSettingsPanel
+} from './HarnessV2Panels.jsx';
 
 const TIER_BADGE_META = {
   BE_KEYWORD: { label: 'BE Keyword · 0 token', variant: 'success' },
@@ -71,8 +77,11 @@ export default function IntentEngineTab({
   salesPin = '8888',
   realtimeTick = 0,
   activeBrand,
+  latestEvalRun = null,
+  pendingProposalsCount = 0,
   onReloadOverview
 }) {
+  const [subTab, setSubTab] = useState('engine'); // 'engine' | 'lab' | 'eval' | 'learning' | 'owner'
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -287,6 +296,42 @@ export default function IntentEngineTab({
           <RotateCcw className="w-3.5 h-3.5" /> Làm mới số liệu
         </Button>
       </div>
+
+      {/* Harness V2 5-Pane Hairline Sub-Tab Switcher (default 'engine' preserves legacy Sandbox 2) */}
+      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#e5e3dc] bg-white p-1">
+        {[
+          { id: 'engine', label: '1. Bộ lọc BE & Tự học AI' },
+          { id: 'lab', label: '2. Phòng Lab V2 vs V1' },
+          { id: 'eval', label: `3. 500 Cases & 8 Regression${latestEvalRun ? ` (${latestEvalRun.pass_rate}%)` : ''}` },
+          { id: 'learning', label: `4. Hàng đợi Học & Rollback${pendingProposalsCount > 0 ? ` (${pendingProposalsCount})` : ''}` },
+          { id: 'owner', label: '5. Cấu hình Chủ (Owner)' }
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setSubTab(item.id)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              subTab === item.id
+                ? 'bg-[#14161a] text-white'
+                : 'text-[#5c616b] hover:bg-[#f2f1ec] hover:text-[#14161a]'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {subTab === 'lab' && <ConversationLabPanel repId={repId} activeBrand={activeBrand} />}
+      {subTab === 'eval' && <EvalSuitePanel latestEvalRun={latestEvalRun} />}
+      {subTab === 'learning' && (
+        <LearningQueuePanel repId={repId} activeBrand={activeBrand} onReloadOverview={onReloadOverview} />
+      )}
+      {subTab === 'owner' && (
+        <OwnerSettingsPanel repId={repId} activeBrand={activeBrand} onReloadOverview={onReloadOverview} />
+      )}
+
+      {subTab === 'engine' && (
+        <div className="space-y-4">
 
       {loadError && (
         <div className="rounded-xl border border-[#e5e3dc] bg-[#fee2e2] px-4 py-2 text-xs font-medium text-[#b91c1c] flex items-center justify-between gap-2">
@@ -821,6 +866,8 @@ export default function IntentEngineTab({
           )}
         </CardContent>
       </Card>
+        </div>
+      )}
     </div>
   );
 }

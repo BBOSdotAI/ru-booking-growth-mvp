@@ -15,14 +15,25 @@ import {
   getTodayVnIso
 } from './catalogData.js';
 import {
+  approveLearningProposal,
   db,
   deleteCustomBrand,
   getBrandSettings,
+  getKnowledgePolicies,
+  getLatestEvaluationRun,
+  getMediaAssets,
   getRepSession,
+  listActiveRules,
+  listDecisionTraces,
+  listLearningProposals,
   listRepSessions,
   normalizeRepId,
+  rejectLearningProposal,
+  rollbackRuleVersion,
   saveCustomBrand,
-  setBrandSettings
+  saveEvaluationRun,
+  setBrandSettings,
+  upsertKnowledgePolicy
 } from './db.js';
 import {
   ensureRepSeeded,
@@ -61,6 +72,8 @@ import {
 } from './botEngine.js';
 import { getLiveBotInfo, startTelegramBotIfConfigured } from './telegramPoller.js';
 import { broadcastEvent, subscribeSse } from './realtimeBus.js';
+import { createInitialContext, normalizeContext, runSalesHarnessTurn } from './salesHarness.js';
+import { BENCHMARK_CLOCK_ISO, buildFixtureForCase, parseMaster500Markdown, runFull500Benchmark } from './evalSuite500.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, '..', 'public');
@@ -511,6 +524,20 @@ function buildOverviewPayload(repId = 'main', brandId = '', scope = 'brand', ori
   const confirmedRevenueVnd = confirmedBookings.reduce((s, b) => s + Number(b.total_amount_vnd || 0), 0);
   const checkedInRevenueVnd = checkedInBookings.reduce((s, b) => s + Number(b.total_amount_vnd || 0), 0);
   const totalDepositPaidVnd = depositPaidBookings.reduce((s, b) => s + Number(b.deposit_paid_vnd || 0), 0);
+  const pendingRevenueVnd = pendingBookings.reduce((s, b) => s + Number(b.total_amount_vnd || 0), 0);
+  const quoteFilterSql = scope === 'brand' ? 'rep_id = ? AND brand_id = ?' : 'rep_id = ?';
+  const quoteFilterParams = scope === 'brand' ? [cleanRep, activeBrand.id] : [cleanRep];
+  const quotedRevenueVnd = Number(
+    db
+      .prepare(`SELECT COALESCE(SUM(total_vnd), 0) as total FROM quotes WHERE ${quoteFilterSql} AND status IN ('QUOTED', 'DRAFT')`)
+      .get(...quoteFilterParams)?.total || 0
+  );
+  const latestEvalRun = getLatestEvaluationRun();
+  const pendingProposalsCount = Number(
+    db
+      .prepare("SELECT COUNT(*) as c FROM learning_proposals WHERE rep_id = ? AND status = 'PENDING'")
+      .get(cleanRep)?.c || 0
+  );
 
   const byFlow = db.prepare(`
     SELECT
@@ -594,6 +621,14 @@ function buildOverviewPayload(repId = 'main', brandId = '', scope = 'brand', ori
       confirmedRevenueVnd,
       checkedInRevenueVnd
     },
+    revenueLifecycle: {
+      quotedRevenueVnd,
+      reservedRevenueVnd: confirmedRevenueVnd + pendingRevenueVnd,
+      paidDepositVnd: totalDepositPaidVnd,
+      realizedRevenueVnd: checkedInRevenueVnd
+    },
+    latestEvalRun,
+    pendingProposalsCount,
     byFlow,
     byUtmSource,
     skuInventoryToday,
@@ -871,7 +906,23 @@ const server = http.createServer(async (req, res) => {
       const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
       const messages = db.prepare('SELECT * FROM messages WHERE lead_id = ? ORDER BY id ASC').all(leadId);
       const bookings = db.prepare('SELECT * FROM bookings WHERE lead_id = ? ORDER BY created_at DESC').all(leadId);
-      return sendJson(res, 200, { lead, messages, bookings });
+      let contextObj = {};
+      try {
+        contextObj = lead?.context_json ? JSON.parse(lead.context_json) : {};
+      } catch {}
+      const latestQuote = db
+        .prepare('SELECT * FROM quotes WHERE lead_id = ? ORDER BY id DESC LIMIT 1')
+        .get(leadId) || null;
+      const decisionTraces = listDecisionTraces({ leadId, limit: 25 });
+      return sendJson(res, 200, {
+        lead,
+        messages,
+        bookings,
+        context: contextObj,
+        contextVersion: lead?.context_version || 1,
+        latestQuote,
+        decisionTraces
+      });
     }
 
     if (req.method === 'POST' && pathname === '/api/inbox/sim-start') {
@@ -1254,10 +1305,217 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, deleted: info.changes > 0, ...getIntentEngineDashboard() });
     }
 
+    // 10B. Master Sales Harness v2 APIs (Context, Takeover, Lab, Learning, Owner Settings)
+    if (req.method === 'GET' && pathname.startsWith('/api/conversations/') && pathname.endsWith('/context')) {
+      const leadId = decodeURIComponent(pathname.replace('/api/conversations/', '').replace('/context', ''));
+      const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
+      if (!lead) return sendJson(res, 404, { error: 'Không tìm thấy hội thoại' });
+      const versions = db
+        .prepare('SELECT version, trigger_action, created_at FROM customer_context_versions WHERE lead_id = ? ORDER BY version DESC LIMIT 12')
+        .all(leadId);
+      const quotes = db.prepare('SELECT * FROM quotes WHERE lead_id = ? ORDER BY id DESC LIMIT 10').all(leadId);
+      const traces = listDecisionTraces({ leadId, limit: 30 });
+      let contextObj = {};
+      try {
+        contextObj = lead.context_json ? JSON.parse(lead.context_json) : {};
+      } catch {}
+      return sendJson(res, 200, { ok: true, lead, context: contextObj, contextVersion: lead.context_version || 1, versions, quotes, traces });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/conversations/') && pathname.endsWith('/takeover')) {
+      const leadId = decodeURIComponent(pathname.replace('/api/conversations/', '').replace('/takeover', ''));
+      const body = await readJsonBody(req);
+      const out = await switchLeadChatMode({ leadId, chatMode: 'BOT_TO_STAFF', reason: body.reason || 'Nhân viên tiếp quản trực tiếp' });
+      return sendJson(res, out.ok ? 200 : 400, out);
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/conversations/') && pathname.endsWith('/resume')) {
+      const leadId = decodeURIComponent(pathname.replace('/api/conversations/', '').replace('/resume', ''));
+      const body = await readJsonBody(req);
+      const out = await switchLeadChatMode({ leadId, chatMode: 'BOT_AUTO', reason: body.reason || 'Trả lại Harness V2' });
+      return sendJson(res, out.ok ? 200 : 400, out);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/lab/cases') {
+      const brandId = rawUrl.searchParams.get('brand') || 'still_saigon';
+      const cases = parseMaster500Markdown();
+      return sendJson(res, 200, {
+        ok: true,
+        total: cases.length,
+        cases: cases.slice(0, 500),
+        mediaAssets: getMediaAssets(brandId),
+        knowledgePolicies: getKnowledgePolicies(brandId),
+        latestEvalRun: getLatestEvaluationRun()
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/lab/replay') {
+      const body = await readJsonBody(req);
+      const cleanRep = normalizeRepId(body.repId || 'main');
+      const brand = getBrand(body.brandId || 'still_saigon');
+      const settings = getBrandSettings(brand.id, cleanRep);
+      const allCases = body.caseId ? parseMaster500Markdown() : [];
+      const selectedTc = body.caseId ? allCases.find((c) => c.id === body.caseId) : null;
+      const baseMedia = getMediaAssets(brand.id);
+      const basePolicies = getKnowledgePolicies(brand.id);
+
+      let inputText = String(body.text || '').trim();
+      let ctx = body.context ? normalizeContext(body.context, brand.id, BENCHMARK_CLOCK_ISO) : createInitialContext(brand.id, BENCHMARK_CLOCK_ISO);
+      let fixMedia = baseMedia;
+      let fixPolicies = basePolicies;
+      let fixInv = null;
+      let isEvt = false;
+
+      if (selectedTc && body.useCaseFixture !== false) {
+        const fix = buildFixtureForCase(selectedTc, baseMedia, basePolicies);
+        ctx = fix.context;
+        fixMedia = fix.mediaAssets;
+        fixPolicies = fix.knowledgePolicies;
+        fixInv = fix.inventoryLookup;
+        isEvt = fix.isScheduledEvent;
+        if (!inputText) inputText = selectedTc.input;
+      }
+
+      const v2 = runSalesHarnessTurn({
+        context: ctx,
+        inputText,
+        brandId: brand.id,
+        nowIso: BENCHMARK_CLOCK_ISO,
+        nowHHMM: '14:00',
+        isScheduledEvent: isEvt,
+        mediaAssets: fixMedia,
+        knowledgePolicies: fixPolicies,
+        activeRules: listActiveRules(brand.id),
+        ownerConfig: settings.ownerConfig,
+        inventoryLookup: fixInv,
+        requireDeposit: settings.require_deposit,
+        depositPercent: settings.deposit_percent
+      });
+
+      ensureIntentEngineSeeded();
+      const v1 = resolveChatIntent({ brand, userText: inputText, guestsCount: ctx?.requirements?.guests || 0 });
+
+      return sendJson(res, 200, {
+        ok: true,
+        inputText,
+        caseMeta: selectedTc || null,
+        v2,
+        v1: {
+          tier: v1.tier || (v1.matched ? 'L1' : 'L3'),
+          action: v1.intentType || (v1.matched ? 'LEGACY_MATCH' : 'LLM_FALLBACK'),
+          tokensEstimated: v1.matched ? 0 : 850,
+          replyPreview: v1.replyText || '(Chuyển AI LLM xử lý vì V1 chưa bắt được từ khoá)'
+        }
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/lab/run-suite') {
+      const report = runFull500Benchmark();
+      const savedRun = saveEvaluationRun({
+        runCode: `eval_${Date.now()}`,
+        mode: 'HARNESS_V2',
+        totalCases: report.totalCases,
+        passedCases: report.passedCases,
+        passRate: report.passRate,
+        regressionPassed: report.regressionPassed,
+        regressionTotal: report.regressionTotal,
+        criticalErrors: report.criticalErrors,
+        beAccuracy: report.beAccuracy,
+        avgScore: report.avgScore,
+        summary: { byGroup: report.byGroup, regressions: report.regressions }
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        run: savedRun,
+        ...report,
+        failures: report.failures.slice(0, 25)
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/learning/proposals') {
+      const repId = normalizeRepId(rawUrl.searchParams.get('rep') || 'main');
+      const brandId = rawUrl.searchParams.get('brand') || '';
+      return sendJson(res, 200, {
+        ok: true,
+        proposals: listLearningProposals(repId, brandId),
+        activeRules: listActiveRules(brandId || 'still_saigon'),
+        traces: listDecisionTraces({ repId, limit: 25 })
+      });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/learning/proposals/') && pathname.endsWith('/approve')) {
+      const propId = Number(pathname.replace('/api/learning/proposals/', '').replace('/approve', ''));
+      const updated = approveLearningProposal(propId, 'owner');
+      if (!updated) return sendJson(res, 404, { error: 'Không tìm thấy đề xuất học mới' });
+      return sendJson(res, 200, { ok: true, proposal: updated, proposals: listLearningProposals(updated.rep_id) });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/learning/proposals/') && pathname.endsWith('/reject')) {
+      const propId = Number(pathname.replace('/api/learning/proposals/', '').replace('/reject', ''));
+      const body = await readJsonBody(req);
+      const updated = rejectLearningProposal(propId, body.reason || 'Owner rejected');
+      if (!updated) return sendJson(res, 404, { error: 'Không tìm thấy đề xuất học mới' });
+      return sendJson(res, 200, { ok: true, proposal: updated, proposals: listLearningProposals(updated.rep_id) });
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/learning/proposals/') && pathname.endsWith('/rollback')) {
+      const propId = Number(pathname.replace('/api/learning/proposals/', '').replace('/rollback', ''));
+      const updated = rollbackRuleVersion(propId, 'owner');
+      if (!updated) return sendJson(res, 404, { error: 'Không tìm thấy đề xuất học mới' });
+      return sendJson(res, 200, { ok: true, proposal: updated, proposals: listLearningProposals(updated.rep_id) });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/owner-settings') {
+      const repId = normalizeRepId(rawUrl.searchParams.get('rep') || 'main');
+      const brandId = rawUrl.searchParams.get('brand') || 'still_saigon';
+      const settings = getBrandSettings(brandId, repId);
+      return sendJson(res, 200, {
+        ok: true,
+        brandId,
+        repId,
+        runtimeMode: settings.runtime_mode || 'HARNESS_V2',
+        ownerConfig: settings.ownerConfig,
+        knowledgePolicies: getKnowledgePolicies(brandId),
+        mediaAssets: getMediaAssets(brandId)
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/owner-settings') {
+      const body = await readJsonBody(req);
+      const repId = normalizeRepId(body.repId || 'main');
+      const brandId = body.brandId || 'still_saigon';
+      if (body.policyKey) {
+        upsertKnowledgePolicy(brandId, {
+          policyKey: body.policyKey,
+          status: body.status || 'VERIFIED',
+          policyLabel: body.policyLabel,
+          answerText: body.answerText,
+          updatedBy: 'owner'
+        });
+      }
+      const updatedSettings = setBrandSettings(
+        brandId,
+        {
+          runtimeMode: body.runtimeMode,
+          ownerConfig: body.ownerConfig
+        },
+        repId
+      );
+      return sendJson(res, 200, {
+        ok: true,
+        brandId,
+        repId,
+        runtimeMode: updatedSettings.runtime_mode || 'HARNESS_V2',
+        ownerConfig: updatedSettings.ownerConfig,
+        knowledgePolicies: getKnowledgePolicies(brandId),
+        mediaAssets: getMediaAssets(brandId)
+      });
+    }
+
     // 11. Serve React SPA
     if (
       req.method === 'GET' &&
-      (pathname === '/' || pathname === '/index.html' || pathname === '/inbox' || pathname === '/flows' || pathname === '/attribution')
+      (pathname === '/' || pathname === '/index.html' || pathname === '/inbox' || pathname === '/flows' || pathname === '/attribution' || pathname === '/lab')
     ) {
       const spaPath = path.join(distDir, 'index.html');
       if (!fs.existsSync(spaPath)) {

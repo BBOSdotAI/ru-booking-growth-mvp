@@ -1359,6 +1359,7 @@ export default function App() {
               scope={attributionScope}
               onChangeScope={handleChangeScope}
               kpis={kpis}
+              revenueLifecycle={overview?.revenueLifecycle}
               byFlow={byFlow}
               byUtmSource={byUtmSource}
               bookings={bookings}
@@ -1372,6 +1373,8 @@ export default function App() {
               salesPin={salesPin}
               realtimeTick={realtimeTick}
               activeBrand={activeBrand}
+              latestEvalRun={overview?.latestEvalRun}
+              pendingProposalsCount={overview?.pendingProposalsCount || 0}
               onReloadOverview={() => loadOverview(repId, activeBrandId, attributionScope, selectedLeadId, { silent: true })}
             />
           )}

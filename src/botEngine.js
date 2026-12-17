@@ -1,17 +1,23 @@
 import crypto from 'node:crypto';
 import {
+  createLearningProposal,
   db,
   getBrandSettings,
   getDefaultBotBrandId,
+  getKnowledgePolicies,
+  getMediaAssets,
   getNowVnTimestamp,
   getRepSession,
-  normalizeRepId
+  listActiveRules,
+  normalizeRepId,
+  recordDecisionTrace
 } from './db.js';
 import {
   addDaysIso,
   formatDateShortVi,
   formatVnd,
   getBrand,
+  getCurrentVnTimeHHMM,
   getSku,
   getTodayVnIso,
   getUpcomingFridayIso,
@@ -27,6 +33,7 @@ import {
 } from './bookingEngine.js';
 import { buildNurtureCopy, consultBudgetAndIntent } from './aiService.js';
 import { broadcastEvent } from './realtimeBus.js';
+import { normalizeContext, runSalesHarnessTurn } from './salesHarness.js';
 
 let telegramSender = null;
 let telegramPhotoSender = null;
@@ -74,13 +81,25 @@ function emitInboxUpdate(lead, eventKind = 'message', summary = '') {
 }
 
 async function deliverToCustomer(lead, senderRole, text, buttons = [], tag = '', options = {}) {
-  logMessage(lead.lead_id, lead.brand_id, senderRole, text, buttons, tag);
+  const photos = Array.isArray(options.photos) ? options.photos : [];
+  const storedTag = photos.length > 0 && !String(tag || '').startsWith('vietqr:') && !String(tag || '').includes('media:')
+    ? `${tag ? `${tag}|` : ''}media:${JSON.stringify(photos)}`
+    : tag;
+  logMessage(lead.lead_id, lead.brand_id, senderRole, text, buttons, storedTag);
   emitInboxUpdate(lead, senderRole, text.slice(0, 110));
 
   if (telegramSender && lead.is_simulated === 0 && lead.platform === 'telegram') {
+    const cleanBase = String(options.baseUrl || '').replace(/\/$/, '');
+    const toPublicUrl = (u = '') => (u.startsWith('/') && cleanBase ? `${cleanBase}${u}` : u);
     try {
-      if (options.photoUrl && telegramPhotoSender) {
-        await telegramPhotoSender(lead.chat_id, options.photoUrl, text, buttons);
+      if (photos.length > 0 && telegramPhotoSender) {
+        const first = photos[0];
+        await telegramPhotoSender(lead.chat_id, toPublicUrl(first.url), text, buttons);
+        for (const extra of photos.slice(1, 6)) {
+          await telegramPhotoSender(lead.chat_id, toPublicUrl(extra.url), extra.caption || '', []);
+        }
+      } else if (options.photoUrl && telegramPhotoSender) {
+        await telegramPhotoSender(lead.chat_id, toPublicUrl(options.photoUrl), text, buttons);
       } else {
         await telegramSender(lead.chat_id, text, buttons, options);
       }
@@ -88,7 +107,7 @@ async function deliverToCustomer(lead, senderRole, text, buttons = [], tag = '',
       console.error('[Telegram Send Error]', err.message);
     }
   }
-  return { senderRole, text, buttons, tag };
+  return { senderRole, text, buttons, tag: storedTag, photos };
 }
 
 function notifySalesChannel(lead, payload) {
@@ -110,11 +129,40 @@ function getDraft(lead) {
   }
 }
 
-function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botState, draftPatch, optedOut, phone, fullName } = {}) {
+function updateLead(
+  leadId,
+  {
+    chatMode,
+    handoffReason,
+    stage,
+    leadScore,
+    botState,
+    draftPatch,
+    optedOut,
+    followUpOptIn,
+    contextObj,
+    triggerAction = '',
+    phone,
+    fullName
+  } = {}
+) {
   const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
   if (!lead) return null;
   const nextDraft = draftPatch ? { ...getDraft(lead), ...draftPatch } : getDraft(lead);
   const now = getNowVnTimestamp();
+
+  let nextContextJson = lead.context_json || '{}';
+  let nextContextVersion = lead.context_version || 1;
+  if (contextObj && typeof contextObj === 'object') {
+    nextContextVersion = Math.max(nextContextVersion, Number(contextObj.version || nextContextVersion));
+    nextContextJson = JSON.stringify(contextObj);
+    try {
+      db.prepare(`
+        INSERT OR IGNORE INTO customer_context_versions (rep_id, lead_id, version, context_json, trigger_action, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(lead.rep_id || 'main', leadId, nextContextVersion, nextContextJson, triggerAction, now);
+    } catch {}
+  }
 
   db.prepare(`
     UPDATE leads
@@ -125,6 +173,9 @@ function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botStat
         bot_state = COALESCE(?, bot_state),
         draft_json = ?,
         opted_out = COALESCE(?, opted_out),
+        follow_up_opt_in = COALESCE(?, follow_up_opt_in),
+        context_json = ?,
+        context_version = ?,
         phone = COALESCE(NULLIF(?, ''), phone),
         full_name = COALESCE(NULLIF(?, ''), full_name),
         last_active_at = ?
@@ -137,6 +188,9 @@ function updateLead(leadId, { chatMode, handoffReason, stage, leadScore, botStat
     botState ?? null,
     JSON.stringify(nextDraft),
     optedOut ?? null,
+    followUpOptIn ?? null,
+    nextContextJson,
+    nextContextVersion,
     phone ?? '',
     fullName ?? '',
     now,
@@ -818,6 +872,48 @@ export async function handleCustomerAction({
       notifySalesChannel(lead, { eventType: 'CUSTOMER_1ON1_MSG', brand, text: mediaNotice });
       return { suppressedBotReply: true, chatMode: lead.chat_mode };
     }
+    const mediaSettings = getBrandSettings(brand.id, lead.rep_id);
+    if (mediaSettings.runtime_mode !== 'LEGACY_V1') {
+      const preCtx = normalizeContext(JSON.parse(lead.context_json || '{}'), brand.id, getTodayVnIso());
+      const hRes = runSalesHarnessTurn({
+        context: preCtx,
+        inputText: `[MEDIA_PAYMENT] ${mediaNotice}`,
+        brandId: brand.id,
+        mediaAssets: getMediaAssets(brand.id),
+        knowledgePolicies: getKnowledgePolicies(brand.id),
+        activeRules: listActiveRules(brand.id),
+        ownerConfig: mediaSettings.ownerConfig
+      });
+      lead = updateLead(lead.lead_id, {
+        chatMode: 'BOT_TO_STAFF',
+        handoffReason: `Khách gửi ảnh/file: ${mediaNotice.slice(0, 100)}`,
+        stage: 'HANDOFF_STAFF',
+        botState: 'STAFF_HANDLING',
+        contextObj: hRes.updatedContext,
+        triggerAction: hRes.decision.action
+      });
+      recordDecisionTrace({
+        repId: lead.rep_id,
+        leadId: lead.lead_id,
+        brandId: brand.id,
+        turnIndex: hRes.updatedContext.turnIndex,
+        inputText: mediaNotice,
+        decisionLayer: hRes.decision.layer,
+        routeTier: hRes.decision.tier,
+        action: hRes.decision.action,
+        domain: hRes.decision.domain,
+        intent: hRes.decision.intent,
+        nbas: hRes.nbas,
+        gateTriggered: hRes.decision.gateTriggered,
+        quoteVersion: hRes.decision.quoteVersion,
+        contextVersion: hRes.updatedContext.version,
+        tokensEstimated: hRes.decision.tokensEstimated,
+        tokensSaved: hRes.decision.tokensSaved,
+        replyText: hRes.replyText
+      });
+      notifySalesChannel(lead, { eventType: 'HANDOFF', brand, text: mediaNotice });
+      return deliverToCustomer(lead, 'bot', hRes.replyText, [], `tier:${hRes.decision.tier}:${hRes.decision.action}`, { baseUrl });
+    }
     return deliverToCustomer(
       lead,
       'bot',
@@ -849,7 +945,18 @@ export async function handleCustomerAction({
   }
 
   if (cleanCb === 'cb:resume_bot') {
-    lead = updateLead(lead.lead_id, { chatMode: 'BOT_AUTO', optedOut: 0, handoffReason: '' });
+    const syncCtx = normalizeContext(JSON.parse(lead.context_json || '{}'), brand.id, getTodayVnIso());
+    syncCtx.humanTakeover = false;
+    syncCtx.optedOut = false;
+    syncCtx.followUpOptIn = true;
+    lead = updateLead(lead.lead_id, {
+      chatMode: 'BOT_AUTO',
+      optedOut: 0,
+      followUpOptIn: 1,
+      handoffReason: '',
+      contextObj: syncCtx,
+      triggerAction: 'RESUME_BOT'
+    });
     logMessage(lead.lead_id, lead.brand_id, 'system', '🤖 Cuộc hội thoại đã được chuyển lại cho Trợ lý AI.', [], 'resume_bot');
     const menu = buildBrandWelcomeMenu(brand);
     return deliverToCustomer(lead, 'bot', `🤖 Trợ lý AI của **${brand.shortName}** đã quay lại hỗ trợ anh/chị!\n${menu.text}`, menu.buttons, 'resumed');
@@ -857,11 +964,16 @@ export async function handleCustomerAction({
 
   // 3. Explicit Staff Handoff Button (Kịch bản 3: Bot -> Người)
   if (cleanCb === 'cb:handoff') {
+    const syncCtx = normalizeContext(JSON.parse(lead.context_json || '{}'), brand.id, getTodayVnIso());
+    syncCtx.humanTakeover = true;
+    syncCtx.stage = 'HUMAN_HANDOFF';
     lead = updateLead(lead.lead_id, {
       chatMode: 'BOT_TO_STAFF',
       handoffReason: 'Khách bấm nút gặp Nhân viên / Lễ tân 1-1',
       stage: 'HANDOFF_STAFF',
-      botState: 'STAFF_HANDLING'
+      botState: 'STAFF_HANDLING',
+      contextObj: syncCtx,
+      triggerAction: 'HANDOFF'
     });
     logMessage(lead.lead_id, lead.brand_id, 'system', '🔄 Đã chuyển từ Bot sang Nhân viên 1-1. Bot tự động tạm dừng.', [], 'handoff');
     notifySalesChannel(lead, { eventType: 'HANDOFF', brand, text: 'Khách bấm nút [Gặp Nhân viên 1-1]' });
@@ -1136,8 +1248,228 @@ export async function handleCustomerAction({
   // 6. State-Aware Free-Text Handling
   const draft = getDraft(lead);
   const typedPhone = extractPhoneNumber(text);
+  const settings = getBrandSettings(brand.id, lead.rep_id);
 
-  // If bot asked for phone before confirming, capture it & complete booking!
+  // HARNESS_V2 unified conversational router (default unless LEGACY_V1 toggled)
+  if (settings.runtime_mode !== 'LEGACY_V1') {
+    let hydratedCtx = {};
+    try {
+      hydratedCtx = JSON.parse(lead.context_json || '{}');
+    } catch {}
+    const ctx = normalizeContext(hydratedCtx, brand.id, getTodayVnIso());
+    if (lead.phone && !ctx.contact.phone) ctx.contact.phone = lead.phone;
+    if (draft.skuCode && !ctx.referencedSku) ctx.referencedSku = draft.skuCode;
+    if (draft.checkInDate && !ctx.requirements.checkInDate) ctx.requirements.checkInDate = draft.checkInDate;
+    if (draft.checkOutDate && !ctx.requirements.checkOutDate) ctx.requirements.checkOutDate = draft.checkOutDate;
+    if (draft.guestsCount && !ctx.requirements.guests) ctx.requirements.guests = draft.guestsCount;
+    if (lead.bot_state === 'AWAIT_CONTACT') ctx.stage = 'AWAIT_CONTACT';
+    else if (lead.bot_state === 'AWAIT_CONFIRM' && draft.skuCode && draft.checkInDate) {
+      ctx.stage = 'QUOTED';
+      if (ctx.quote.status !== 'QUOTED' || ctx.quote.skuCode !== draft.skuCode) {
+        ctx.quote = {
+          ...ctx.quote,
+          version: Math.max(1, ctx.quote.version || 1),
+          skuCode: draft.skuCode,
+          checkInDate: draft.checkInDate,
+          checkOutDate: draft.checkOutDate || addDaysIso(draft.checkInDate, 1),
+          status: 'QUOTED'
+        };
+      }
+    }
+
+    const latestBooking = db
+      .prepare(`SELECT * FROM bookings WHERE lead_id = ? AND status != 'CANCELLED' ORDER BY created_at DESC LIMIT 1`)
+      .get(lead.lead_id);
+    if (latestBooking && !ctx.booking.refCode) {
+      ctx.booking = {
+        refCode: latestBooking.ref_code,
+        status: latestBooking.status,
+        depositStatus: latestBooking.deposit_status,
+        depositRequiredVnd: latestBooking.deposit_required_vnd,
+        depositPaidVnd: latestBooking.deposit_paid_vnd,
+        skuCode: latestBooking.sku_code,
+        checkInDate: latestBooking.check_in_date,
+        checkOutDate: latestBooking.check_out_date
+      };
+    }
+
+    const hRes = runSalesHarnessTurn({
+      context: ctx,
+      inputText: text || '',
+      brandId: brand.id,
+      nowIso: getTodayVnIso(),
+      nowHHMM: getCurrentVnTimeHHMM(),
+      mediaAssets: getMediaAssets(brand.id),
+      knowledgePolicies: getKnowledgePolicies(brand.id),
+      activeRules: listActiveRules(brand.id),
+      ownerConfig: settings.ownerConfig,
+      requireDeposit: settings.require_deposit,
+      depositPercent: settings.deposit_percent,
+      inventoryLookup: (skuCode, checkInDate, checkOutDate, guestsCount) => {
+        const avail = checkSkuAvailability({
+          brandId: brand.id,
+          skuCode,
+          checkInDate,
+          checkOutDate,
+          guestsCount,
+          repId: lead.rep_id
+        });
+        return { ...avail, ok: avail?.available !== false };
+      }
+    });
+
+    const nextCtx = hRes.updatedContext;
+    const dec = hRes.decision;
+
+    // Persist decision trace
+    recordDecisionTrace({
+      repId: lead.rep_id,
+      leadId: lead.lead_id,
+      brandId: brand.id,
+      turnIndex: nextCtx.turnIndex,
+      inputText: text || '',
+      decisionLayer: dec.layer,
+      routeTier: dec.tier,
+      action: dec.action,
+      domain: dec.domain,
+      intent: dec.intent,
+      nbas: hRes.nbas,
+      gateTriggered: dec.gateTriggered,
+      quoteVersion: dec.quoteVersion,
+      contextVersion: nextCtx.version,
+      tokensEstimated: dec.tokensEstimated,
+      tokensSaved: dec.tokensSaved,
+      replyText: hRes.replyText,
+      isCriticalError: hRes.criticalFlags?.length > 0,
+      criticalReason: (hRes.criticalFlags || []).join(',')
+    });
+
+    // Sync quote table when PREPARE_SUMMARY bumps version
+    if (dec.action === 'PREPARE_SUMMARY' && nextCtx.quote?.totalVnd > 0) {
+      const qCode = `${nextCtx.quote.quoteCode}-${lead.lead_id.slice(-4)}`;
+      db.prepare(`
+        INSERT OR REPLACE INTO quotes (
+          quote_code, rep_id, lead_id, brand_id, sku_code, check_in, check_out,
+          nights, guests, rooms, quote_version, line_items_json, total_vnd, deposit_vnd,
+          status, context_version
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        qCode,
+        lead.rep_id || 'main',
+        lead.lead_id,
+        brand.id,
+        nextCtx.quote.skuCode,
+        nextCtx.quote.checkInDate,
+        nextCtx.quote.checkOutDate,
+        nextCtx.quote.nights,
+        nextCtx.quote.guests,
+        nextCtx.quote.rooms,
+        nextCtx.quote.version,
+        JSON.stringify(nextCtx.quote.lineItems || []),
+        nextCtx.quote.totalVnd,
+        nextCtx.quote.depositVnd || 0,
+        'QUOTED',
+        nextCtx.version
+      );
+    }
+
+    // Queue learning proposal when fallback L3 triggers
+    if (hRes.learnCandidate) {
+      const existsProp = db
+        .prepare('SELECT id FROM learning_proposals WHERE rep_id = ? AND pattern_text = ? LIMIT 1')
+        .get(lead.rep_id || 'main', hRes.learnCandidate.patternText);
+      if (!existsProp) {
+        createLearningProposal(lead.rep_id || 'main', {
+          brandId: brand.id,
+          source: 'EXCEPTION_FALLBACK',
+          title: hRes.learnCandidate.title,
+          patternText: hRes.learnCandidate.patternText,
+          targetIntent: hRes.learnCandidate.targetIntent,
+          targetAction: hRes.learnCandidate.targetAction
+        });
+      }
+    }
+
+    const patch = {
+      skuCode: nextCtx.referencedSku || draft.skuCode || '',
+      checkInDate: nextCtx.requirements.checkInDate || draft.checkInDate || '',
+      checkOutDate: nextCtx.requirements.checkOutDate || draft.checkOutDate || '',
+      guestsCount: nextCtx.requirements.guests || draft.guestsCount || 2
+    };
+
+    if (dec.action === 'STOP') {
+      lead = updateLead(lead.lead_id, {
+        optedOut: 1,
+        followUpOptIn: 0,
+        stage: 'OPTED_OUT',
+        botState: 'OPTED_OUT',
+        contextObj: nextCtx,
+        triggerAction: dec.action
+      });
+      return deliverToCustomer(lead, 'bot', hRes.replyText, [], `tier:${dec.tier}:STOP`, { baseUrl });
+    }
+
+    if (dec.action === 'HANDOFF' || dec.action === 'HUMAN_PAYMENT') {
+      lead = updateLead(lead.lead_id, {
+        chatMode: 'BOT_TO_STAFF',
+        handoffReason: `${dec.action}: "${(text || '').slice(0, 100)}"`,
+        stage: 'HANDOFF_STAFF',
+        botState: 'STAFF_HANDLING',
+        contextObj: nextCtx,
+        triggerAction: dec.action
+      });
+      logMessage(lead.lead_id, lead.brand_id, 'system', `🔄 ${dec.action} — Chuyển Nhân viên 1-1 kiểm tra trực tiếp.`, [], 'handoff');
+      notifySalesChannel(lead, { eventType: 'HANDOFF', brand, text: (text || '').slice(0, 200) });
+      return deliverToCustomer(lead, 'bot', hRes.replyText, [], `tier:${dec.tier}:${dec.action}`, { baseUrl });
+    }
+
+    if (dec.action === 'SUPPRESS') {
+      return { suppressedBotReply: true, chatMode: lead.chat_mode, action: 'SUPPRESS' };
+    }
+
+    if (dec.action === 'CREATE_RESERVATION') {
+      lead = updateLead(lead.lead_id, {
+        phone: nextCtx.contact.phone || typedPhone || '',
+        draftPatch: patch,
+        contextObj: nextCtx,
+        triggerAction: dec.action
+      });
+      return executeConfirmBooking(lead, brand, baseUrl);
+    }
+
+    const mappedBotState =
+      dec.action === 'COLLECT_CONTACT'
+        ? 'AWAIT_CONTACT'
+        : dec.action === 'PREPARE_SUMMARY'
+          ? 'AWAIT_CONFIRM'
+          : lead.bot_state;
+    const mappedStage = dec.action === 'PREPARE_SUMMARY' ? 'HESITATING' : undefined;
+
+    lead = updateLead(lead.lead_id, {
+      phone: nextCtx.contact.phone || typedPhone || '',
+      botState: mappedBotState,
+      stage: mappedStage,
+      draftPatch: patch,
+      contextObj: nextCtx,
+      triggerAction: dec.action
+    });
+
+    // Attach quick phone CTA only when collecting phone in simulator; otherwise clean natural text + verified room photos
+    const actionButtons =
+      dec.action === 'COLLECT_CONTACT' && lead.is_simulated
+        ? [{ label: '📱 Dùng SĐT nhanh 0909 888 686', data: scopedCb(brand.id, 'quick_phone:0909888686') }]
+        : dec.action === 'PREPARE_SUMMARY'
+          ? [{ label: `✅ Xác nhận ${brand.actionLabel}`, data: scopedCb(brand.id, 'confirm_booking') }]
+          : [];
+
+    const traceTag = `tier:${dec.tier}:${dec.action}`;
+    return deliverToCustomer(lead, 'bot', hRes.replyText, actionButtons, traceTag, {
+      baseUrl,
+      photos: hRes.photos || []
+    });
+  }
+
+  // If bot asked for phone before confirming, capture it & complete booking! (LEGACY_V1)
   if (lead.bot_state === 'AWAIT_CONTACT') {
     if (typedPhone) {
       lead = updateLead(lead.lead_id, { phone: typedPhone });
@@ -1319,9 +1651,18 @@ export async function switchLeadChatMode({ leadId, chatMode, reason = '' }) {
     return { ok: false, error: 'chatMode không hợp lệ' };
   }
 
+  let syncCtx = null;
+  try {
+    syncCtx = normalizeContext(JSON.parse(lead.context_json || '{}'), lead.brand_id, getTodayVnIso());
+    syncCtx.humanTakeover = chatMode !== 'BOT_AUTO';
+    if (syncCtx.humanTakeover) syncCtx.stage = 'HUMAN_HANDOFF';
+  } catch {}
+
   const updated = updateLead(leadId, {
     chatMode,
-    handoffReason: reason || lead.handoff_reason
+    handoffReason: reason || lead.handoff_reason,
+    contextObj: syncCtx,
+    triggerAction: `SWITCH_${chatMode}`
   });
 
   const labelMap = {
@@ -1353,7 +1694,7 @@ export async function triggerLeadNurtureStep({
 }) {
   const lead = db.prepare('SELECT * FROM leads WHERE lead_id = ?').get(leadId);
   if (!lead) return { ok: false, error: 'Không tìm thấy khách hàng' };
-  if (lead.opted_out === 1) {
+  if (lead.opted_out === 1 || lead.follow_up_opt_in === 0) {
     return { ok: false, error: 'Khách đã từ chối nhận tin (/stop) — hệ thống tuân thủ không gửi bám đuổi.' };
   }
   if (lead.chat_mode !== 'BOT_AUTO') {

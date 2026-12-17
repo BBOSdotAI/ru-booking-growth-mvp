@@ -17,7 +17,7 @@ export const BRANDS = [
     location: 'Quận 1, TP.HCM',
     address: '42 Lý Tự Trọng, Phường Bến Nghé, Quận 1, TP.HCM',
     hotline: '028 3822 8899',
-    faqNotes: 'Có hầm đậu ô tô & xe máy miễn phí (B1), miễn phí trẻ em dưới 6 tuổi ngủ chung giường, hỗ trợ xuất hoá đơn đỏ VAT công ty và nhận phòng sớm theo tình trạng thực tế.',
+    faqNotes: 'Chính sách cơ bản: Check-in 14:00, check-out 12:00, buffet sáng, Wi-Fi và hồ bơi. Các yêu cầu phát sinh (đỗ xe, trẻ em đi cùng, nhận phòng sớm/trễ hoặc xuất hoá đơn VAT) sẽ được lễ tân xác nhận theo tình trạng thực tế.',
     target: 'Business travelers, couples, international tourists',
     archetype: 'ROOM_NIGHT',
     defaultConfirmMode: 'AUTO_INVENTORY',
@@ -37,6 +37,7 @@ export const BRANDS = [
         unit: 'đêm',
         stock: 8,
         maxGuests: 2,
+        features: ['Giường Queen', 'Yên tĩnh', 'Buffet sáng', 'Wi-Fi', 'Hồ bơi'],
         desc: 'Phòng tiêu chuẩn yên tĩnh cho khách công tác & cặp đôi, gồm buffet sáng.'
       },
       {
@@ -46,6 +47,7 @@ export const BRANDS = [
         unit: 'đêm',
         stock: 6,
         maxGuests: 2,
+        features: ['Giường King', 'Bàn làm việc lớn', 'Cửa sổ thoáng', 'Trung tâm Q1', 'Buffet sáng', 'Wi-Fi'],
         desc: 'Phòng rộng giường King, bàn làm việc lớn, cửa sổ thoáng trung tâm Q1.'
       },
       {
@@ -55,6 +57,7 @@ export const BRANDS = [
         unit: 'đêm',
         stock: 4,
         maxGuests: 3,
+        features: ['Tầng cao toàn cảnh Sài Gòn', 'Phòng khách riêng', 'Bồn tắm nằm', 'City view', 'Buffet sáng', 'Hồ bơi'],
         desc: 'Suite tầng cao toàn cảnh Sài Gòn, phòng khách riêng & bồn tắm nằm.'
       },
       {
@@ -64,6 +67,7 @@ export const BRANDS = [
         unit: 'đêm',
         stock: 2,
         maxGuests: 4,
+        features: ['2 không gian ngủ riêng biệt', 'Tối đa 4 khách', 'Gia đình', 'Buffet sáng', 'Hồ bơi'],
         desc: 'Suite gia đình 2 không gian ngủ riêng biệt, tối đa 4 khách.'
       },
       {
@@ -74,6 +78,7 @@ export const BRANDS = [
         stock: 3,
         maxGuests: 2,
         isPackage: true,
+        features: ['Trọn gói phòng Suite', 'Rượu vang', 'Hoa tươi trang trí kỷ niệm', 'Late check-out', 'Cặp đôi'],
         desc: 'Trọn gói phòng Suite + set rượu vang, hoa tươi trang trí kỷ niệm & late check-out.'
       }
     ]

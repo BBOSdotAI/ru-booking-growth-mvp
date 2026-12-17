@@ -74,11 +74,19 @@ export default function InboxTab({
 }) {
   const today = getTodayStr();
   const [mobilePane, setMobilePane] = useState('chat'); // 'list' | 'chat' | 'crm'
-  const [rightTab, setRightTab] = useState('bookings'); // 'bookings' | 'crm'
+  const [rightTab, setRightTab] = useState('bookings'); // 'bookings' | 'crm' | 'context'
   const [searchQuery, setSearchQuery] = useState('');
   const [modeFilter, setModeFilter] = useState('ALL');
   const [platformFilter, setPlatformFilter] = useState('ALL');
-  const [threadData, setThreadData] = useState({ lead: null, messages: [], bookings: [] });
+  const [threadData, setThreadData] = useState({
+    lead: null,
+    messages: [],
+    bookings: [],
+    context: {},
+    contextVersion: 1,
+    latestQuote: null,
+    decisionTraces: []
+  });
   const [loadingThread, setLoadingThread] = useState(false);
   const [threadError, setThreadError] = useState('');
   const loading = loadingThread;
@@ -728,15 +736,31 @@ export default function InboxTab({
                   }
                   const isCustomer = m.sender_role === 'customer';
                   const isStaff = m.sender_role === 'staff';
-                  const vietQrUrl = m.tag && m.tag.startsWith('vietqr:') ? m.tag.slice('vietqr:'.length) : '';
-                  const tierCode = m.tag && m.tag.startsWith('tier:') ? m.tag.slice('tier:'.length) : '';
+                  const rawTag = String(m.tag || '');
+                  const mediaSplit = rawTag.split('media:');
+                  let mediaPhotos = [];
+                  if (mediaSplit.length > 1) {
+                    try {
+                      mediaPhotos = JSON.parse(mediaSplit[1]);
+                    } catch {}
+                  }
+                  const vietQrUrl = rawTag.startsWith('vietqr:') ? rawTag.slice('vietqr:'.length) : '';
+                  const tierToken = rawTag.startsWith('tier:') ? mediaSplit[0].replace(/\|$/, '').slice('tier:'.length) : '';
                   const tierBadgeMap = {
                     BE_KEYWORD: { label: 'BE · 0 token', cls: 'bg-white text-[#087868] border-[#e5e3dc]' },
                     BE_LEARNED: { label: 'BE Tự học · 0 token', cls: 'bg-white text-[#087868] border-[#e5e3dc]' },
                     AI_DISTILLED: { label: 'AI Backup · +1 Rule BE', cls: 'bg-[#f2f1ec] text-[#2563eb] border-[#e5e3dc]' },
                     AI_BACKUP: { label: 'AI Backup', cls: 'bg-[#f2f1ec] text-[#2563eb] border-[#e5e3dc]' }
                   };
-                  const tierMeta = tierBadgeMap[tierCode] || null;
+                  let tierMeta = tierBadgeMap[tierToken] || null;
+                  if (!tierMeta && tierToken) {
+                    const parts = tierToken.split(':');
+                    const isEx = parts[0] === 'L3';
+                    tierMeta = {
+                      label: `${parts[0]} · ${parts[1] || 'HARNESS'}${isEx ? '' : ' · 0t'}`,
+                      cls: isEx ? 'bg-[#f2f1ec] text-[#2563eb] border-[#e5e3dc]' : 'bg-white text-[#087868] border-[#e5e3dc]'
+                    };
+                  }
                   return (
                     <div key={m.id} className={`flex flex-col ${isCustomer ? 'items-start' : 'items-end'}`}>
                       <div className="text-[10px] font-medium text-[#858078] mb-1 px-1 flex flex-wrap items-center gap-1.5">
@@ -760,6 +784,25 @@ export default function InboxTab({
                         {vietQrUrl && (
                           <div className="mb-2 rounded-lg bg-white border border-[#e5e3dc] p-2 inline-block">
                             <img src={vietQrUrl} alt="VietQR" className="w-40 h-auto rounded-lg" />
+                          </div>
+                        )}
+                        {Array.isArray(mediaPhotos) && mediaPhotos.length > 0 && (
+                          <div className="mb-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                            {mediaPhotos.map((ph, idx) => (
+                              <a
+                                key={idx}
+                                href={apiUrl(ph.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block rounded-lg overflow-hidden border border-[#e5e3dc] bg-white"
+                              >
+                                <img
+                                  src={apiUrl(ph.url)}
+                                  alt={ph.caption || 'Room media'}
+                                  className="w-full h-20 object-cover"
+                                />
+                              </a>
+                            ))}
                           </div>
                         )}
                         {renderRichText(m.text)}
@@ -864,28 +907,39 @@ export default function InboxTab({
         {/* PANE 3: FOLIO BOOKINGS & UTM CRM INSPECTOR */}
         <div className={`lg:col-span-4 flex flex-col overflow-hidden bg-[#faf9f6]/60 ${mobilePane === 'crm' ? 'flex' : 'hidden lg:flex'}`}>
           <div className="p-3 border-b border-[#e5e3dc] bg-white shrink-0">
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f2f1ec] border border-[#e5e3dc] p-0.5">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f2f1ec] border border-[#e5e3dc] p-0.5">
               <button
                 type="button"
                 onClick={() => setRightTab('bookings')}
-                className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
                   rightTab === 'bookings'
                     ? 'bg-white text-[#14161a] border border-[#e5e3dc]'
                     : 'text-[#5c616b]'
                 }`}
               >
-                Đơn đặt &amp; VietQR ({threadData.bookings.length})
+                Đơn ({threadData.bookings.length})
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('crm')}
-                className={`rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
                   rightTab === 'crm'
                     ? 'bg-white text-[#14161a] border border-[#e5e3dc]'
                     : 'text-[#5c616b]'
                 }`}
               >
-                Hồ sơ UTM &amp; Chốt 1-1
+                UTM &amp; 1-1
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('context')}
+                className={`rounded-lg py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  rightTab === 'context'
+                    ? 'bg-white text-[#14161a] border border-[#e5e3dc]'
+                    : 'text-[#5c616b]'
+                }`}
+              >
+                Ngữ cảnh v{threadData.contextVersion || 1}
               </button>
             </div>
           </div>
@@ -899,6 +953,84 @@ export default function InboxTab({
 
             {!activeLead ? (
               <div className="text-xs text-[#858078] text-center py-8">Chưa chọn hội thoại.</div>
+            ) : rightTab === 'context' ? (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-xl border border-[#e5e3dc] bg-white p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#14161a]">Trạng thái Harness V2</span>
+                    <Badge variant="outline">v{threadData.contextVersion || 1}</Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
+                    <div>
+                      <span className="text-[#858078]">Hạng đang giữ:</span>{' '}
+                      <strong className="font-mono text-[#14161a]">{threadData.context?.referencedSku || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[#858078]">Khách:</span>{' '}
+                      <strong className="font-mono text-[#14161a]">{threadData.context?.requirements?.guests || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[#858078]">Ngày nhận:</span>{' '}
+                      <strong className="font-mono text-[#14161a]">{threadData.context?.requirements?.checkInDate || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[#858078]">Ngân sách:</span>{' '}
+                      <strong className="font-mono text-[#14161a]">
+                        {threadData.context?.budget?.amountVnd ? formatVnd(threadData.context.budget.amountVnd) : '—'}
+                      </strong>
+                    </div>
+                  </div>
+                  {threadData.context?.quote?.version > 0 && (
+                    <div className="rounded-lg bg-[#faf9f6] border border-[#e5e3dc] px-2.5 py-2 text-[11px]">
+                      <div className="flex justify-between">
+                        <span className="text-[#5c616b]">Quote {threadData.context.quote.quoteCode}</span>
+                        <span className="font-mono font-semibold text-[#2563eb]">{formatVnd(threadData.context.quote.totalVnd)}</span>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleModeSwitch('BOT_TO_STAFF')}
+                    >
+                      Nhân viên tiếp quản (Takeover)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleModeSwitch('BOT_AUTO')}
+                    >
+                      Trả về AI Harness
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#e5e3dc] bg-white p-3.5 space-y-2">
+                  <div className="font-semibold text-[#14161a]">
+                    Vết quyết định (Decision Traces: {(threadData.decisionTraces || []).length})
+                  </div>
+                  {(threadData.decisionTraces || []).length === 0 ? (
+                    <div className="text-[11px] text-[#858078]">Chưa có trace nào từ Harness V2 cho hội thoại này.</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(threadData.decisionTraces || []).slice(0, 8).map((tr) => (
+                        <div key={tr.id} className="rounded-lg border border-[#e5e3dc] bg-[#faf9f6] px-2.5 py-1.5 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-[10px] font-semibold text-[#2563eb]">
+                              {tr.decision_layer} · {tr.route_tier} · {tr.action}
+                            </span>
+                            <span className="font-mono text-[10px] text-[#087868]">
+                              {tr.tokens_estimated > 0 ? `${tr.tokens_estimated}t` : `-${tr.tokens_saved}t`}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#5c616b] truncate">{tr.input_text}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             ) : rightTab === 'bookings' ? (
               threadData.bookings.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[#d4d1c7] bg-white p-6 text-center space-y-3">

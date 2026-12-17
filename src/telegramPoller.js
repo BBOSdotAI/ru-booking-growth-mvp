@@ -123,7 +123,7 @@ export async function startTelegramBotIfConfigured(baseUrl) {
       if (!res?.ok) {
         await callTelegramApi('sendMessage', {
           chat_id: chatId,
-          text: `${formatTelegramHtml(caption)}\n\n🔗 QR VietQR: ${photoUrl}`,
+          text: `${formatTelegramHtml(caption)}\n\n🔗 Hình ảnh: ${photoUrl}`,
           parse_mode: 'HTML',
           reply_markup
         });

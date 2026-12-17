@@ -40,6 +40,7 @@ export default function AttributionTab({
   scope,
   onChangeScope,
   kpis,
+  revenueLifecycle = null,
   byFlow,
   byUtmSource,
   bookings,
@@ -181,6 +182,30 @@ export default function AttributionTab({
           <div className="text-[11px] text-[#5c616b] mt-1">
             Đơn huỷ không cộng vào doanh thu chốt
           </div>
+        </div>
+      </div>
+
+      {/* 4-Stage Revenue Lifecycle Attribution Strip */}
+      <div className="sc-surface rounded-xl bg-white overflow-hidden">
+        <div className="px-4 py-2 border-b border-[#e5e3dc] bg-[#faf9f6] flex items-center justify-between text-[10px] font-mono uppercase tracking-[0.08em] text-[#5c616b]">
+          <span>Chuỗi ghi nhận doanh thu 4 chặng (Báo giá → Giữ chỗ → Đã cọc → Check-in)</span>
+          <span>Không ghi nhận ảo từ giá chưa chốt</span>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 sm:divide-x divide-[#e5e3dc]">
+          {[
+            { label: '1. Đã báo giá (Quoted)', val: revenueLifecycle?.quotedRevenueVnd || 0, hint: 'Giá trị báo giá từ Summary', tone: 'text-[#5c616b]' },
+            { label: '2. Đã giữ chỗ (Reserved)', val: revenueLifecycle?.reservedRevenueVnd ?? kpis?.confirmedRevenueVnd ?? 0, hint: 'Đơn xác nhận / giữ suất', tone: 'text-[#14161a]' },
+            { label: '3. Đã thu cọc (Deposit Paid)', val: revenueLifecycle?.paidDepositVnd ?? kpis?.totalDepositPaidVnd ?? 0, hint: 'Tiền thực nhận VietQR', tone: 'text-[#2563eb]' },
+            { label: '4. Thực nhận Check-in', val: revenueLifecycle?.realizedRevenueVnd ?? kpis?.checkedInRevenueVnd ?? 0, hint: 'Khách đã quét QR đến điểm', tone: 'text-[#087868]' }
+          ].map((stage) => (
+            <div key={stage.label} className="p-3.5 sm:p-4">
+              <div className="text-[11px] font-medium text-[#5c616b]">{stage.label}</div>
+              <div className={`font-mono text-lg sm:text-xl font-semibold tabular-nums mt-1 ${stage.tone}`}>
+                {formatPriceSmart(stage.val)}
+              </div>
+              <div className="text-[11px] text-[#858078] mt-0.5">{stage.hint}</div>
+            </div>
+          ))}
         </div>
       </div>
 
