@@ -45,6 +45,8 @@ export function resetRepDemoData(baseUrl = 'http://localhost:3456', repId = 'mai
 
   const delMsg = db.prepare('DELETE FROM messages WHERE lead_id = ?');
   for (const lid of leadIds) delMsg.run(lid);
+  const delId = db.prepare('DELETE FROM guest_ids WHERE lead_id = ?');
+  for (const lid of leadIds) delId.run(lid);
 
   const delTx = db.prepare('DELETE FROM payment_transactions WHERE ref_code = ?');
   for (const rc of refCodes) delTx.run(rc);

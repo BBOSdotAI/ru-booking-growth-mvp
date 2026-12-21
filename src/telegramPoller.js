@@ -161,6 +161,7 @@ export async function startTelegramBotIfConfigured(baseUrl) {
           `🔔 **ĐƠN MỚI (${brand.shortName}): #${booking.ref_code}**\n` +
           `• Trạng thái: **${booking.status}**\n` +
           `• Khách: **${booking.guest_name}** • SĐT: **${booking.guest_phone || 'Chưa có'}** (${booking.guests_count} khách)\n` +
+          (booking.guest_cccd_masked ? `• CCCD: ${booking.guest_cccd_masked} (đối chiếu bản gốc khi check-in)\n` : '') +
           `• Dịch vụ: ${booking.sku_code} — ${booking.sku_name}\n` +
           `• Lịch: ${formatScheduleLabel(booking)}\n` +
           `• Tổng tiền: **${formatVnd(booking.total_amount_vnd)}**${booking.deposit_required_vnd > 0 ? ` (Cọc VietQR: ${formatVnd(booking.deposit_required_vnd)})` : ''}\n` +

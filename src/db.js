@@ -197,6 +197,14 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now', '+7 hours'))
   );
 
+  -- Full CCCD lives only here; no API selects from this table. leads/messages/bookings hold masked values.
+  CREATE TABLE IF NOT EXISTS guest_ids (
+    lead_id TEXT PRIMARY KEY,
+    full_name TEXT DEFAULT '',
+    cccd TEXT DEFAULT '',
+    updated_at TEXT DEFAULT (datetime('now', '+7 hours'))
+  );
+
   CREATE TABLE IF NOT EXISTS nurture_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     rep_id TEXT DEFAULT 'main',
@@ -263,6 +271,7 @@ ensureColumn('bookings', 'deposit_paid_vnd', 'INTEGER DEFAULT 0');
 ensureColumn('bookings', 'deposit_paid_at', "TEXT DEFAULT ''");
 ensureColumn('bookings', 'payment_tx_id', "TEXT DEFAULT ''");
 ensureColumn('bookings', 'hold_expires_at', "TEXT DEFAULT ''");
+ensureColumn('bookings', 'guest_cccd_masked', "TEXT DEFAULT ''");
 ensureColumn('leads', 'context_version', 'INTEGER DEFAULT 1');
 ensureColumn('leads', 'context_json', "TEXT DEFAULT '{}'");
 ensureColumn('leads', 'follow_up_opt_in', 'INTEGER DEFAULT 1');

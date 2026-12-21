@@ -366,6 +366,7 @@ async function renderVoucherPage(booking, originUrl) {
     <div class="details">
       <div class="row"><span>Khách hàng</span><span>${escapeHtml(booking.guest_name)}</span></div>
       <div class="row"><span>Số điện thoại</span><span>${escapeHtml(booking.guest_phone || 'Chưa cập nhật')}</span></div>
+      ${booking.guest_cccd_masked ? `<div class="row"><span>CCCD</span><span>${escapeHtml(booking.guest_cccd_masked)}</span></div>` : ''}
       <div class="row"><span>Mã & Dịch vụ</span><span>${escapeHtml(booking.sku_code)} — ${escapeHtml(booking.sku_name)}</span></div>
       <div class="row"><span>Thời gian</span><span>${escapeHtml(formatScheduleLabel(booking))}</span></div>
       ${booking.previous_schedule ? `<div class="row"><span>Lịch cũ (đã dời)</span><span><s>${escapeHtml(booking.previous_schedule)}</s></span></div>` : ''}
@@ -456,6 +457,7 @@ function renderTrackPage(booking, originUrl, { authorized = false, token = '', p
     <div class="info">
       <div><span>Khách hàng</span><strong>${escapeHtml(booking.guest_name)}</strong></div>
       <div><span>Số điện thoại</span><strong>${booking.guest_phone ? `<a href="tel:${escapeHtml(booking.guest_phone)}">${escapeHtml(booking.guest_phone)}</a>` : 'Chưa có'}</strong></div>
+      ${booking.guest_cccd_masked ? `<div><span>CCCD</span><strong>${escapeHtml(booking.guest_cccd_masked)}</strong></div>` : ''}
       <div><span>Dịch vụ</span><strong>${escapeHtml(booking.sku_code)} — ${escapeHtml(booking.sku_name)}</strong></div>
       <div><span>Lịch hẹn</span><strong>${escapeHtml(formatScheduleLabel(booking))}</strong></div>
       <div><span>Tổng tiền</span><strong>${escapeHtml(formatVnd(booking.total_amount_vnd))}</strong></div>

@@ -389,6 +389,7 @@ export function createBookingRecord({
   guestsCount = 2,
   guestName = '',
   guestPhone = '',
+  guestCccdMasked = '',
   notes = '',
   forceStaffConfirm = false,
   repId = 'main'
@@ -463,8 +464,8 @@ export function createBookingRecord({
         nights_or_units, guests_count, unit_price_vnd, weekend_surcharge_vnd, total_amount_vnd,
         status, confirm_source, flow_origin, first_click_id,
         utm_source, utm_medium, utm_campaign, utm_content, notes,
-        deposit_required_vnd, deposit_status, hold_expires_at, confirmed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        deposit_required_vnd, deposit_status, hold_expires_at, confirmed_at, guest_cccd_masked
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       refCode,
       cleanRep,
@@ -495,7 +496,8 @@ export function createBookingRecord({
       depositRequiredVnd,
       depositStatus,
       holdExpiresAt,
-      isConfirmed ? now : ''
+      isConfirmed ? now : '',
+      guestCccdMasked
     );
 
     if (lead) {

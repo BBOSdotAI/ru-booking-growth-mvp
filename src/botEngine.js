@@ -32,8 +32,9 @@ import {
   rescheduleBooking
 } from './bookingEngine.js';
 import { buildNurtureCopy, consultBudgetAndIntent, runGroundedHarnessLlmFallback } from './aiService.js';
+import { extractCccd, extractGuestName, maskCccd, redactIdNumbers } from './guestId.js';
 import { broadcastEvent } from './realtimeBus.js';
-import { normalizeContext, runSalesHarnessTurn, validateAndSanitizeReply } from './salesHarness.js';
+import { extractPhone, normalizeContext, runSalesHarnessTurn, validateAndSanitizeReply } from './salesHarness.js';
 
 let telegramSender = null;
 let telegramPhotoSender = null;
@@ -583,7 +584,51 @@ async function promptForPhoneNumber(lead, brand) {
   );
 }
 
+function getGuestId(leadId) {
+  return db.prepare('SELECT full_name, cccd FROM guest_ids WHERE lead_id = ?').get(leadId) || { full_name: '', cccd: '' };
+}
+
+function saveGuestId(leadId, { fullName = '', cccd = '' }) {
+  db.prepare(`
+    INSERT INTO guest_ids (lead_id, full_name, cccd) VALUES (?, ?, ?)
+    ON CONFLICT(lead_id) DO UPDATE SET
+      full_name = COALESCE(NULLIF(excluded.full_name, ''), full_name),
+      cccd = COALESCE(NULLIF(excluded.cccd, ''), cccd),
+      updated_at = datetime('now', '+7 hours')
+  `).run(leadId, fullName, cccd);
+}
+
+// Lodging only: spa / viewing brands have no overnight-stay registration.
+function needsGuestId(lead, brand) {
+  const id = getGuestId(lead.lead_id);
+  return brand.archetype === 'ROOM_NIGHT' && !(id.full_name && id.cccd);
+}
+
+async function promptForGuestId(lead, brand, { invalid = false } = {}) {
+  const updated = updateLead(lead.lead_id, { botState: 'AWAIT_ID' });
+  const id = getGuestId(lead.lead_id);
+  const missing = [
+    !id.full_name && '**họ và tên** đúng như trên CCCD',
+    !id.cccd && '**số CCCD** (12 chữ số)'
+  ].filter(Boolean).join(' và ');
+  const buttons = [{ label: '🛂 Khách nước ngoài (hộ chiếu)', data: scopedCb(brand.id, 'handoff') }];
+  if (lead.is_simulated) buttons.unshift({ label: '🪪 Dùng CCCD mẫu', data: scopedCb(brand.id, 'quick_id') });
+  return deliverToCustomer(
+    updated,
+    'bot',
+    (invalid ? '⚠️ Số CCCD chưa hợp lệ (cần đủ 12 chữ số). ' : '') +
+      `🪪 Theo quy định đăng ký lưu trú, anh/chị vui lòng gửi ${missing} để **${brand.shortName}** lập phiếu đặt phòng` +
+      `${!id.full_name && !id.cccd ? ' (VD: Nguyễn Văn Minh, kèm 12 số CCCD)' : ''}.\n` +
+      `ℹ️ Số CCCD được che khi hiển thị. Khi nhận phòng, khách mang theo CCCD bản gốc để lễ tân đối chiếu.`,
+    buttons,
+    'ask_id',
+    { removeKeyboard: true }
+  );
+}
+
 async function executeConfirmBooking(lead, brand, baseUrl) {
+  if (needsGuestId(lead, brand)) return promptForGuestId(lead, brand);
+  const guestId = brand.archetype === 'ROOM_NIGHT' ? getGuestId(lead.lead_id) : null;
   const draft = getDraft(lead);
   const sku = getSku(brand.id, draft.skuCode) || brand.skus[0];
   const checkInDate = draft.checkInDate || getTodayVnIso();
@@ -598,6 +643,8 @@ async function executeConfirmBooking(lead, brand, baseUrl) {
     timeSlot: draft.timeSlot || '',
     guestsCount: draft.guestsCount || 2,
     guestPhone: lead.phone || '',
+    guestName: guestId?.full_name || '',
+    guestCccdMasked: maskCccd(guestId?.cccd),
     repId: lead.rep_id
   });
 
@@ -630,6 +677,7 @@ async function executeConfirmBooking(lead, brand, baseUrl) {
     ? `🎉 **XÁC NHẬN ĐẶT CHỖ #${booking.ref_code}**\n` +
       `• Trạng thái: **CONFIRMED** (Kho nội bộ đã trừ tồn thực tế)\n` +
       `• Khách: **${booking.guest_name}** (${booking.guest_phone || 'Chưa có SĐT'})\n` +
+      (booking.guest_cccd_masked ? `• CCCD: \`${booking.guest_cccd_masked}\` (xuất trình bản gốc khi nhận phòng)\n` : '') +
       `• Dịch vụ: **${booking.sku_code} — ${booking.sku_name}**\n` +
       `• Thời gian: **${formatScheduleLabel(booking)}**\n` +
       `• Tổng tiền: **${formatVnd(booking.total_amount_vnd)}**\n` +
@@ -638,6 +686,7 @@ async function executeConfirmBooking(lead, brand, baseUrl) {
     : `⏳ **ĐÃ TẠO PHIẾU YÊU CẦU #${booking.ref_code} (CHỜ NHÂN VIÊN XÁC NHẬN)**\n` +
       `• Trạng thái: **PENDING_STAFF** (Chưa chốt cứng cho tới khi chuyên viên duyệt lịch)\n` +
       `• Khách: **${booking.guest_name}** (${booking.guest_phone || 'Chưa có SĐT'})\n` +
+      (booking.guest_cccd_masked ? `• CCCD: \`${booking.guest_cccd_masked}\` (xuất trình bản gốc khi nhận phòng)\n` : '') +
       `• Dịch vụ: **${booking.sku_code} — ${booking.sku_name}**\n` +
       `• Lịch đề xuất: **${formatScheduleLabel(booking)}**\n` +
       `• Giá trị: **${formatVnd(booking.total_amount_vnd)}**\n` +
@@ -821,6 +870,18 @@ export async function handleCustomerAction({
   });
   let lead = resolved.lead;
   const brand = getBrand(lead.brand_id);
+
+  // Capture then redact CCCD before anything logs, broadcasts or sends the text to an LLM.
+  const awaitingId = lead.bot_state === 'AWAIT_ID';
+  const typedCccd = extractCccd(text);
+  const known = getGuestId(lead.lead_id);
+  const typedName = awaitingId || typedCccd
+    ? extractGuestName(text, { trusted: awaitingId && Boolean(known.cccd) && !known.full_name })
+    : '';
+  if (typedCccd || typedName) saveGuestId(lead.lead_id, { fullName: typedName, cccd: typedCccd });
+  const badId = awaitingId && !typedCccd && /\d(?:[ .-]?\d){8,}/.test(text) && !extractPhone(text);
+  text = redactIdNumbers(text, { strict: awaitingId });
+  mediaNotice = redactIdNumbers(mediaNotice);
 
   // 1. /start or restart command
   if ((text && text.trim().startsWith('/start')) || cleanCb === 'cb:restart') {
@@ -1132,6 +1193,11 @@ export async function handleCustomerAction({
     return sendAvailabilityQuote(lead, brand, sku, avail);
   }
 
+  if (cleanCb === 'cb:quick_id' && lead.is_simulated) {
+    saveGuestId(lead.lead_id, { fullName: 'Nguyễn Văn Minh', cccd: '056090001234' });
+    return executeConfirmBooking(lead, brand, baseUrl);
+  }
+
   if (cleanCb.startsWith('cb:quick_phone:')) {
     const p = cleanCb.replace('cb:quick_phone:', '');
     lead = updateLead(lead.lead_id, { phone: p });
@@ -1268,6 +1334,11 @@ export async function handleCustomerAction({
   }
 
   // 6. State-Aware Free-Text Handling
+  if (awaitingId && (typedCccd || typedName || badId)) {
+    if (needsGuestId(lead, brand)) return promptForGuestId(lead, brand, { invalid: badId });
+    return executeConfirmBooking(lead, brand, baseUrl);
+  }
+
   const draft = getDraft(lead);
   const typedPhone = extractPhoneNumber(text);
   const settings = getBrandSettings(brand.id, lead.rep_id);
@@ -1483,7 +1554,15 @@ export async function handleCustomerAction({
       return { suppressedBotReply: true, chatMode: lead.chat_mode, action: 'SUPPRESS' };
     }
 
+    if (nextCtx.contact.fullName && !getGuestId(lead.lead_id).full_name) {
+      saveGuestId(lead.lead_id, { fullName: nextCtx.contact.fullName });
+    }
+
     if (dec.action === 'CREATE_RESERVATION') {
+      if (needsGuestId(lead, brand)) {
+        nextCtx.stage = 'QUOTED';
+        nextCtx.quote = { ...nextCtx.quote, status: 'QUOTED', consented: false };
+      }
       lead = updateLead(lead.lead_id, {
         phone: nextCtx.contact.phone || typedPhone || '',
         draftPatch: patch,
